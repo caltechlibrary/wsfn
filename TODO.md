@@ -10,3 +10,9 @@
 + Should LoadWebService overwrite .Access always be overwritten with .AccessFile's contents?
 + Should DumpWebService save .Access if .AccessFile is set?
 
+## GitHub
+
+- [ ] issue #4 Add support for the Markdown Web
+      See https://github.com/scripting/BonBon/tree/main/docs 
+
+      This repo documents the Markdown Web and the BonBon browser. I would like to update the web server that is part of wsfn repository to support the Markdown Web.
