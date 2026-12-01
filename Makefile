@@ -3,7 +3,7 @@
 # webaccess).
 #
 # Everyday targets:   build, test, test-browser, test-release, check, install, uninstall, clean
-# Release targets:    generate, release, dist (see "Releasing" below)
+# Release targets:    generate, check-release, release, dist (see "Releasing" below)
 #
 # A plain `make`, `make build`, `make test` and `make install` need only git,
 # make, go and pandoc. `cmt` is run only by `make generate` and by
@@ -95,6 +95,7 @@ test-browser: .FORCE
 # installed. They use throwaway repositories and a stub gh, so nothing reaches
 # GitHub.
 test-release: .FORCE
+	./check_release_test.bash
 	./release_test.bash
 	@if command -v pwsh >/dev/null 2>&1; then RELEASE_IMPL=ps1 ./release_test.bash; else echo "pwsh not found: release.ps1 not tested"; fi
 
@@ -147,8 +148,13 @@ refresh:
 #
 # Releasing
 #
-# 1. Edit codemeta.json by hand: version, dateModified, releaseNotes.
-# 2. make release      regenerates version.go, CITATION.cff and both installers
+# 1. Edit codemeta.json by hand: version, dateModified, datePublished (the
+#    release day), releaseNotes (beginning "vX.Y.Z "), and the Go version.
+#    Run `make generate build`, then commit and push.
+# 2. make check-release  reads what a release is cut from and says what is not
+#                      ready; it changes nothing (see check-release below).
+#    make release      runs check-release first, then regenerates version.go,
+#                      CITATION.cff and both installers
 #                      from codemeta.json with cmt (the only place cmt runs
 #                      besides an explicit `make generate`), rebuilds the
 #                      programs and their manual pages from that version.go,
@@ -207,6 +213,103 @@ dist: build .FORCE
 release-version: .FORCE
 	@$(MAKE) -B generate
 
+# check-go-version enforces the Go version policy: the minimum Go is the
+# highest version the release is built with, and every file that states it
+# agrees. It writes nothing. It fails when
+#   - the go line of go.mod is lower than the Go in use (go env GOVERSION),
+#   - the "Go >= " line of codemeta.json is not the go line of go.mod.
+# A go line without a patch ("1.27") is read as 1.27.0. check-release runs it.
+check-go-version: .FORCE
+	@FAIL=0; \
+	bad() { echo "check-go-version: $$1"; FAIL=1; }; \
+	full() { case "$$1" in *.*.*) echo "$$1";; *) echo "$$1.0";; esac; }; \
+	TC="$$(go env GOVERSION | sed 's/^go//')"; \
+	case "$$TC" in [0-9]*.[0-9]*) ;; *) TC="";; esac; \
+	case "$$TC" in *[!0-9.]*) TC="";; esac; \
+	if [ -z "$$TC" ]; then bad "cannot read the Go version from go env GOVERSION (a release is built with a tagged Go)"; \
+	else \
+		TC="$$(full "$$TC")"; \
+		GM="$$(full "$$(sed -n 's/^go \([0-9.]*\).*/\1/p' go.mod | head -1)")"; \
+		LOW="$$(printf '%s\n%s\n' "$$GM" "$$TC" | sort -V | head -1)"; \
+		[ "$$GM" = "$$TC" ] || [ "$$LOW" != "$$GM" ] || bad "go.mod says go $$GM, the Go in use is $$TC: the minimum is the highest version the release is built with"; \
+		CM="$$(jq -r '[.softwareRequirements[]? | select(startswith("Go >= "))][0] // empty | sub("Go >= "; "")' codemeta.json)"; \
+		[ -n "$$CM" ] || bad "codemeta.json has no \"Go >= \" line in softwareRequirements"; \
+		[ -z "$$CM" ] || [ "$$(full "$$CM")" = "$$GM" ] || bad "codemeta.json says Go >= $$CM, go.mod says go $$GM"; \
+	fi; \
+	if [ $$FAIL -ne 0 ]; then exit 1; fi; \
+	echo "check-go-version: Go $$GM is consistent"
+
+# check-committed makes a release come from one known commit: it fails when
+# tracked files have uncommitted changes, or when HEAD is not the tip of the
+# branch on origin (unpushed, or behind). Untracked files (bin/, dist/, man/)
+# are ignored, as git ignores them. It writes nothing.
+check-committed: .FORCE
+	@FAIL=0; \
+	bad() { echo "check-committed: $$1"; FAIL=1; }; \
+	DIRTY="$$(git status --porcelain --untracked-files=no)"; \
+	[ -z "$$DIRTY" ] || { bad "tracked files have uncommitted changes (commit and push them):"; echo "$$DIRTY"; }; \
+	REMOTE="$$(git ls-remote origin "refs/heads/$(BRANCH)" 2>/dev/null | cut -f1)"; \
+	[ -n "$$REMOTE" ] || bad "cannot find branch $(BRANCH) on origin (push it)"; \
+	[ -z "$$REMOTE" ] || [ "$$REMOTE" = "$$(git rev-parse HEAD)" ] || bad "HEAD is not the tip of origin/$(BRANCH) (push, or pull first)"; \
+	if [ $$FAIL -ne 0 ]; then exit 1; fi; \
+	echo "check-committed: $$(git rev-parse --short HEAD) is committed and pushed"
+
+# check-release reads the files a release is cut from and fails when they
+# disagree; it writes nothing. Run it before `make release` (the release target
+# runs it first). Do the release preparation first: edit codemeta.json, run
+# `make generate build`, commit and push. It fails when
+#   - version.go, CITATION.cff, an installer or a manual page in docs/ carries a
+#     version other than codemeta.json's, or CITATION.cff's date-released is not
+#     datePublished (run `make generate build`),
+#   - releaseNotes do not begin with v$(VERSION), or are the last tag's,
+#   - dateModified and datePublished differ, or datePublished is not today, the
+#     release day,
+#   - v$(VERSION) is already tagged here or on origin (codemeta.json was not bumped),
+#   - the Go version policy fails (check-go-version),
+#   - the tree is not committed and pushed (check-committed).
+# It does not compare the release hash: `make release` regenerates it, and
+# release-check, which runs after dist, compares it.
+check-release: .FORCE
+	@FAIL=0; V="$(VERSION)"; TODAY="$$(date +%Y-%m-%d)"; \
+	bad() { echo "check-release: $$1"; FAIL=1; }; \
+	[ -n "$$V" ] || bad "codemeta.json has no version"; \
+	GOV="$$(sed -n 's/^ *Version = "\(.*\)".*/\1/p' version.go | head -1)"; \
+	[ "$$GOV" = "$$V" ] || bad "version.go has '$$GOV', codemeta.json has '$$V' (run make generate)"; \
+	CFF="$$(sed -n 's/^version: *//p' CITATION.cff | head -1)"; \
+	[ "$$CFF" = "$$V" ] || bad "CITATION.cff has '$$CFF', codemeta.json has '$$V' (run make generate)"; \
+	DR="$$(sed -n 's/^date-released: *//p' CITATION.cff | head -1)"; \
+	PUB="$$(jq -r '.datePublished // empty' codemeta.json)"; \
+	MOD="$$(jq -r '.dateModified // empty' codemeta.json)"; \
+	[ "$$DR" = "$$PUB" ] || bad "CITATION.cff date-released is '$$DR', datePublished is '$$PUB' (run make generate)"; \
+	[ "$$MOD" = "$$PUB" ] || bad "codemeta.json dateModified ('$$MOD') and datePublished ('$$PUB') differ"; \
+	[ "$$PUB" = "$$TODAY" ] || bad "datePublished is '$$PUB', today is '$$TODAY': set datePublished and dateModified to the release day"; \
+	for F in installer.sh installer.ps1; do \
+		[ -f "$$F" ] || continue; \
+		IV="$$(grep -m1 'VERSION *= *"' "$$F" | sed 's/.*VERSION *= *"\([^"]*\)".*/\1/')"; \
+		[ "$$IV" = "$$V" ] || bad "$$F has '$$IV', codemeta.json has '$$V' (run make generate)"; \
+	done; \
+	for F in docs/*.?.md; do \
+		head -4 "$$F" | grep -qF "version $$V " || bad "$$F does not carry version $$V (run make build)"; \
+	done; \
+	if git rev-parse -q --verify "refs/tags/v$$V" >/dev/null; then bad "v$$V is already tagged here: codemeta.json was not bumped"; fi; \
+	if git ls-remote --exit-code --tags origin "refs/tags/v$$V" >/dev/null 2>&1; then bad "v$$V is already tagged on origin: codemeta.json was not bumped"; fi; \
+	NEW="$$(jq -r '.releaseNotes // empty' codemeta.json)"; \
+	[ -n "$$NEW" ] || bad "codemeta.json has no releaseNotes"; \
+	case "$$NEW" in "v$$V "*|"v$$V"$$'\n'*) ;; *) bad "codemeta.json releaseNotes do not begin with v$$V";; esac; \
+	LAST="$$(git tag --list 'v*' --sort=-v:refname | head -1)"; \
+	if [ -n "$$LAST" ] && [ "$$LAST" != "v$$V" ]; then \
+		OLD="$$(git show "$$LAST:codemeta.json" 2>/dev/null | jq -r '.releaseNotes // empty')"; \
+		[ "$$NEW" != "$$OLD" ] || bad "releaseNotes are the same as $$LAST's: write them for v$$V"; \
+	fi; \
+	$(MAKE) -s check-go-version || FAIL=1; \
+	$(MAKE) -s check-committed || FAIL=1; \
+	if [ $$FAIL -ne 0 ]; then echo "check-release: v$$V is NOT ready to release"; exit 1; fi; \
+	echo "check-release: v$$V is consistent"
+
+# test-check-release runs check_release_test.bash against this Makefile.
+test-check-release: .FORCE
+	./check_release_test.bash
+
 # release-check stops the release unless version.go, the installers,
 # CITATION.cff, the manual pages in docs/ and the zip files all carry the
 # version in codemeta.json and the hash of the commit being released, and
@@ -245,7 +348,7 @@ release-check: .FORCE
 	echo "release-check: version.go, CITATION.cff, installers, docs/ and $$COUNT zip files carry $(VERSION) $$HASH"
 
 # release: see "Releasing" above. It commits nothing; release.bash does that.
-release: clean release-version test dist release-check
+release: check-release clean release-version test dist release-check
 	@printf "\nrelease-check passed. Now run: ./release.bash   (or ./release.bash --dry-run first)\n\n"
 
 .FORCE:
