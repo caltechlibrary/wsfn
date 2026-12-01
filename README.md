@@ -21,12 +21,16 @@ production setting.
 
 ## Release Notes
 
-- version: 0.1.0
-- status: inactive
-- released: 2026-01-05
+- version: 0.1.1
+- status: active
+- released: 2026-12-01
 
-- Added reverse proxy support.
-- Upgraded Go to v1.26.4
+v0.1.1 fixes features that did not work and adds Markdown Web and certbot
+support. Read the upgrade note in `codemeta.json` (`releaseNotes`) before
+upgrading: access files must be recreated, and `[cors]`, `[redirects]` and
+`[content_types]` are now applied.
+
+- Upgraded Go to v1.27.4
 
 
 ### Authors
@@ -41,13 +45,13 @@ production setting.
 
 ## Software Requirements
 
-- Go >= 1.26.4
+- Go >= 1.27.4
 
 ### Software Suggestions
 
 - GNU Make > 3.8
-- Pandoc >= 3.9
-- CMTools >= 0.0.45b
+- Pandoc >= 3.14
+- CMTools >= 0.0.46
 
 
 
