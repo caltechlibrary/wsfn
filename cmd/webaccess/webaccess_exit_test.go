@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/argon2"
 
 	"github.com/caltechlibrary/wsfn"
 )
@@ -131,6 +134,38 @@ func TestWebaccessExitCodes(t *testing.T) {
 		if tt.code != 0 && strings.TrimSpace(eout) == "" {
 			t.Errorf("%s: expected a message on stderr for exit %d", tt.name, tt.code)
 		}
+	}
+}
+
+// TestWebaccessTestSaysWhenAHashIsOlder checks a login that works with a hash
+// made with older settings still exits 0 and says OK, and tells the person on
+// standard error to set the password again, which is how a stored password
+// moves to the current settings.
+func TestWebaccessTestSaysWhenAHashIsOlder(t *testing.T) {
+	dir := t.TempDir()
+	current := accessFile(t, dir, "current.toml", "argon2id")
+	// A hash made with 19 MiB and 2 iterations: one of OWASP's configurations,
+	// but not the one this version writes.
+	salt := []byte("0123456789abcdef")
+	key := argon2.IDKey([]byte("secret"), salt, 2, 19456, 1, 32)
+	enc := base64.RawStdEncoding
+	older := "$argon2id$v=19$m=19456,t=2,p=1$" + enc.EncodeToString(salt) + "$" + enc.EncodeToString(key)
+	p := filepath.Join(dir, "older.toml")
+	if err := os.WriteFile(p, []byte("auth_type = \"basic\"\nencryption = \"argon2id\"\n[access.alice]\nhash = \""+older+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withPassword(t, "secret", nil)
+
+	code, out, eout := runWebaccess("test", current, "alice")
+	if code != 0 || !strings.Contains(out, "OK") || strings.Contains(eout, "older settings") {
+		t.Errorf("a current hash: expected exit 0, OK and no note, got %d %q %q", code, out, eout)
+	}
+	code, out, eout = runWebaccess("test", p, "alice")
+	if code != 0 || !strings.Contains(out, "OK") {
+		t.Errorf("an older hash: expected exit 0 and OK, got %d %q %q", code, out, eout)
+	}
+	if !strings.Contains(eout, "older settings") || !strings.Contains(eout, "webaccess update") {
+		t.Errorf("an older hash: expected a note on standard error to run webaccess update, got %q", eout)
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -92,6 +93,20 @@ func TestIsWellKnownFile(t *testing.T) {
 		"/a/.well-known/../.git/toc.opml":     false,
 		"/a/../.well-known/toc.opml":          false,
 		"//.well-known/toc.opml":              false,
+		// the ACME HTTP-01 challenge (certbot --webroot): a token file at the top of the site
+		"/.well-known/acme-challenge/LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0": true,
+		"/.well-known/acme-challenge/abc_DEF-123":                                  true,
+		"/.well-known/acme-challenge/":                                             false,
+		"/.well-known/acme-challenge":                                              false,
+		"/.well-known/acme-challenge/.hidden":                                      false,
+		"/.well-known/acme-challenge/a/b":                                          false,
+		"/.well-known/acme-challenge/a.b":                                          false,
+		"/.well-known/acme-challenge/with space":                                   false,
+		"/.well-known/acme-challenge/%2e%2e":                                       false,
+		"/.well-known/acme-challenge/../../.git/config":                            false,
+		"/a/.well-known/acme-challenge/abc_DEF-123":                                false,
+		"/.git/.well-known/acme-challenge/abc_DEF-123":                             false,
+		"/.well-known/acme-challenge/" + strings.Repeat("a", 129):                  false,
 		"a/.well-known/toc.opml":              false,
 		"":                                    false,
 	}

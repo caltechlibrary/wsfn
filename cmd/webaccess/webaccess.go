@@ -101,23 +101,26 @@ func listAccess(w io.Writer, fName string) error {
 	return nil
 }
 
-func testAccess(fName, username, password string) error {
+// testAccess checks a login. It returns true as its first value when the login
+// works but the user's hash was made with older settings than a new password
+// gets, so the password should be set again.
+func testAccess(fName, username, password string) (bool, error) {
 	var (
 		a   *wsfn.Access
 		err error
 	)
 	// See if fName exists
 	if _, err = os.Stat(fName); os.IsNotExist(err) {
-		return err
+		return false, err
 	}
 	a, err = wsfn.LoadAccess(fName)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if a.Login(username, password) == false {
-		return wsfn.NegativeError(fmt.Errorf("Failed to authenticate %s", username))
+		return false, wsfn.NegativeError(fmt.Errorf("Failed to authenticate %s", username))
 	}
-	return nil
+	return a.NeedsRehash(username), nil
 }
 
 func listRoutes(w io.Writer, a *wsfn.Access) error {
@@ -364,7 +367,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				err = fmt.Errorf("remove failed, %w", err)
 			}
 		case "test":
-			if err = testWithPassword(stdout, fName, userid); err != nil {
+			if err = testWithPassword(stdout, stderr, fName, userid); err != nil {
 				err = fmt.Errorf("test failed, %w", err)
 			}
 		}
@@ -398,16 +401,20 @@ func updateWithPassword(stdout io.Writer, fName, username string) error {
 
 // testWithPassword asks for a password on the terminal, checks it against
 // username in the access file fName, and says OK if it matches.
-func testWithPassword(stdout io.Writer, fName, username string) error {
+func testWithPassword(stdout, stderr io.Writer, fName, username string) error {
 	fmt.Fprintf(stdout, "Enter a password:\n")
 	password, err := readPassword()
 	if err != nil {
 		return wsfn.IOError(err)
 	}
-	if err = testAccess(fName, username, string(password)); err != nil {
+	older, err := testAccess(fName, username, string(password))
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(stdout, "OK\n")
+	if older {
+		fmt.Fprintf(stderr, "note: the hash of %s was made with older settings than this version uses; set the password again to store it with the current ones: webaccess update %s %s\n", username, fName, username)
+	}
 	return nil
 }
 

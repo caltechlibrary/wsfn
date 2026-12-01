@@ -22,8 +22,6 @@ package wsfn
 import (
 	"crypto/tls"
 	"bytes"
-	"crypto/rand"
-	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -39,6 +37,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	// 3rd Party packages
 	"github.com/BurntSushi/toml"
@@ -112,6 +111,22 @@ var wellKnownFiles = map[string]bool{
 	"bonbon.json": true,
 }
 
+// isACMEToken returns true if s can be the name of an ACME challenge file: 1 to
+// 128 letters, digits, '-' and '_' (a Let's Encrypt token is 43 characters of
+// base64url). No dot, slash, percent or space, so nothing else can be named.
+func isACMEToken(s string) bool {
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 // IsWellKnownFile returns true if p is one of the few files in a
 // .well-known directory that are served even though the dot file guard
 // otherwise refuses dot paths: toc.opml and bonbon.json, in /.well-known/ or
@@ -130,6 +145,12 @@ var wellKnownFiles = map[string]bool{
 func IsWellKnownFile(p string) bool {
 	if !strings.HasPrefix(p, "/") || p != path.Clean(p) {
 		return false
+	}
+	// The ACME HTTP-01 challenge (certbot --webroot, Let's Encrypt): a file
+	// named by a token, directly in /.well-known/acme-challenge/ at the top of
+	// the site. Only the token file; the directory is not listed.
+	if token, ok := strings.CutPrefix(p, "/.well-known/acme-challenge/"); ok {
+		return isACMEToken(token)
 	}
 	dir, name := path.Split(p)
 	if !wellKnownFiles[name] {
@@ -703,16 +724,37 @@ type Access struct {
 	// Routes is a list of URL path prefixes covered by
 	// this Access control object.
 	Routes []string `json:"routes" toml:"routes"`
+
+	// olderLogged remembers the users already reported as having a hash made
+	// with older settings, so the log says it once for each.
+	olderLogged sync.Map
 }
 
+// noteOlderHash logs, once for each user, that a user who has just logged in
+// has a hash made with older settings than a new password gets. The server
+// does not write the access file, so it cannot re-hash at login (OWASP's
+// advice); this tells the operator to run webaccess update.
+func (a *Access) noteOlderHash(username string) {
+	if !a.NeedsRehash(username) {
+		return
+	}
+	if _, already := a.olderLogged.LoadOrStore(username, true); !already {
+		log.Printf("access: the hash of %q was made with older settings than this version uses; set the password again with webaccess update", username)
+	}
+}
+
+// Secrets is what is stored for one user: the password hash. If the toml/json
+// file functions as the database then this file MUST be kept safe with
+// restricted permissions; it is written mode 0600.
 type Secrets struct {
-	// NOTE: salt is needed by Argon2 and pbkdb2.
-	// If the toml/json file functions as the database then
-	// this file MUST be kept safe with restricted permissions.
-	// If not you just gave away your system a cracker.
-	Salt []byte `json:"salt,omitempty" toml:"salt,omitempty"`
-	// Key holds the salted hash ...
-	Key []byte `json:"key,omitempty" toml:"key,omitempty"`
+	// Hash is the password hash in the PHC string format, which carries its own
+	// algorithm, parameters and salt, for example
+	//
+	//	$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY
+	//
+	// Earlier versions stored a salt and a key; a file in that format does not
+	// load, and each password is set again with webaccess update.
+	Hash string `json:"hash,omitempty" toml:"hash,omitempty"`
 }
 
 // LoadAccess loads a TOML or JSON access file.
@@ -763,6 +805,22 @@ func (a *Access) Validate() error {
 		return ConfigError(fmt.Errorf("access: encryption %q is no longer supported, because it does not protect passwords: use argon2id (the default) or pbkdf2, and set each password again with webaccess update", a.Encryption))
 	default:
 		return ConfigError(fmt.Errorf("access: unknown encryption %q: use argon2id (the default) or pbkdf2", a.Encryption))
+	}
+	// Every user has a hash this version can read, in a fixed order so the
+	// message is the same each time.
+	users := make([]string, 0, len(a.Map))
+	for user := range a.Map {
+		users = append(users, user)
+	}
+	sort.Strings(users)
+	for _, user := range users {
+		secret := a.Map[user]
+		if secret == nil || secret.Hash == "" {
+			return ConfigError(fmt.Errorf("access: user %q has no password hash: the file was written by an earlier version, which stored a salt and a key; set each password again with webaccess update", user))
+		}
+		if _, err := parseHash(secret.Hash); err != nil {
+			return ConfigError(fmt.Errorf("access: the hash of user %q cannot be used: %w", user, err))
+		}
 	}
 	return nil
 }
@@ -826,9 +884,11 @@ func (a *Access) dumpAccessJSON(accessJSON string) error {
 	return classifyWrite(ioutil.WriteFile(accessJSON, src, 0600))
 }
 
-// UpdateAccess uses an *Access and username, password
-// generates a salt and then adds username, salt
-// and secret to .Map (creating one if needed)
+// UpdateAccess hashes the password with a new salt, using the access file's
+// encryption (argon2id unless it says pbkdf2), and stores the hash for the
+// username in .Map (creating the map if needed), replacing the user's old one.
+// It returns false, and stores nothing, for an encryption this version does not
+// support (md5 and sha512 are retired).
 func (a *Access) UpdateAccess(username string, password string) bool {
 	if a.Map == nil {
 		a.Map = make(map[string]*Secrets)
@@ -837,20 +897,11 @@ func (a *Access) UpdateAccess(username string, password string) bool {
 	if a.Encryption == "" {
 		a.Encryption = "argon2id"
 	}
-	secret := new(Secrets)
-	secret.Salt = make([]byte, 32)
-	_, err := rand.Read(secret.Salt)
+	hash, err := newHash(a.Encryption, password)
 	if err != nil {
 		return false
 	}
-	key, ok := hashPassword(a.Encryption, password, secret.Salt)
-	if !ok {
-		// An encryption this version does not support (md5 and sha512 are
-		// retired): nothing is stored.
-		return false
-	}
-	secret.Key = key
-	a.Map[username] = secret
+	a.Map[username] = &Secrets{Hash: hash}
 	return true
 }
 
@@ -872,23 +923,43 @@ func (a *Access) RemoveAccess(username string) bool {
 //
 // https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 //
-// Only argon2id and pbkdf2 are supported. md5 and sha512 were offered by
-// earlier versions; neither protected a password (see hashPassword), so a user
-// of either never logs in.
+// The password is checked with the algorithm and parameters written in the
+// user's own hash, in constant time, so the defaults can be raised without
+// locking anyone out (see NeedsRehash). Only argon2id and pbkdf2-sha256 hashes
+// are supported; md5 and sha512 were offered by earlier versions and neither
+// protected a password.
 func (a *Access) Login(username string, password string) bool {
 	// Make sure we know about the user, others we can't validate. For a user
 	// we do not know, hash the password anyway so the answer takes about as
 	// long as it does for one we do.
 	u, ok := a.Map[username]
 	if !ok || u == nil {
-		hashPassword(a.Encryption, password, make([]byte, 32))
+		newHash(a.Encryption, password)
 		return false
 	}
-	key, supported := hashPassword(a.Encryption, password, u.Salt)
-	if !supported {
+	return verifyHash(u.Hash, password)
+}
+
+// NeedsRehash returns true if a user's hash was made with other settings than
+// a new password gets now: another algorithm than the access file's encryption,
+// other parameters, or a salt or key of another length. It still logs in; the
+// password should be set again with webaccess update so it is stored with the
+// current settings, which is how OWASP says to move to a stronger work factor.
+// It is false for a user that is not there or whose hash cannot be read.
+//
+// @param username {string} the user
+// @returns {bool} true if the hash is older than the current settings
+// @example
+//
+//	if a.Login(user, password) && a.NeedsRehash(user) {
+//		log.Printf("%s: set the password again with webaccess update", user)
+//	}
+func (a *Access) NeedsRehash(username string) bool {
+	u, ok := a.Map[username]
+	if !ok || u == nil {
 		return false
 	}
-	return subtle.ConstantTimeCompare(key, u.Key) == 1
+	return hashNeedsRehash(u.Hash, a.Encryption)
 }
 
 // isAccessRoute returns true if a request path is protected. With no routes
@@ -954,6 +1025,7 @@ func (a *Access) Handler(next http.Handler) http.Handler {
 				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
+			a.noteOlderHash(username)
 		}
 		next.ServeHTTP(res, req)
 	})
@@ -984,6 +1056,7 @@ func AccessHandler(next http.Handler, a *Access) http.Handler {
 				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
+			a.noteOlderHash(username)
 		}
 		next.ServeHTTP(res, req)
 	})
@@ -1703,9 +1776,9 @@ func (w *WebService) Run() error {
 			http.ListenAndServe(w.Http.Hostname(), handler)
 		}()
 		// Return our primary https service routine
-		return classifyListen(http.ListenAndServeTLS(w.Https.Hostname(), w.Https.CertPEM, w.Https.KeyPEM, handler))
+		return serveTLS(w.Https, handler)
 	case w.Https != nil:
-		return classifyListen(http.ListenAndServeTLS(w.Https.Hostname(), w.Https.CertPEM, w.Https.KeyPEM, handler))
+		return serveTLS(w.Https, handler)
 	case w.Http != nil:
 		return classifyListen(http.ListenAndServe(w.Http.Hostname(), handler))
 	default:
