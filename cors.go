@@ -105,6 +105,9 @@ func parseOriginPattern(entry string) (scheme, host, port string, wildcard bool,
 	case "null":
 		return "", "", "", false, fmt.Errorf("null is what any sandboxed page or file has, so it is never allowed")
 	}
+	if !printableASCII(entry) {
+		return "", "", "", false, fmt.Errorf("has characters outside ASCII: a browser sends an internationalised host in its punycode form (xn--...), and a header is ASCII, so write it that way")
+	}
 	scheme, host, port, ok := originParts(entry)
 	if !ok {
 		return "", "", "", false, fmt.Errorf("is not an origin: expected http or https, a host and an optional port, with no path (e.g. https://app.example.org)")

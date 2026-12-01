@@ -40,7 +40,8 @@ above zero) and the requested path is one of these:
 then, if that Markdown file exists, it is sent instead. The response also
 carries
 
-- `Content-Location` naming the file actually sent, e.g. `/docs/index.md`
+- `Content-Location` naming the file actually sent, e.g. `/docs/index.md`,
+  percent-encoded because a header is ASCII (`café.md` is `/caf%C3%A9.md`)
 - `Vary: Accept`, so caches keep the two versions apart
 
 Other clients, such as ordinary browsers, get the HTML at the same address
@@ -63,6 +64,15 @@ any folder that has its own, for example `/scripting/.well-known/toc.opml`.
 Nothing else in a `.well-known` directory is served, and nothing under any
 other dot directory is, even if it has a `.well-known` inside it
 (`/a/.git/.well-known/toc.opml` is still a 403).
+
+## Browsers on another origin
+
+A Markdown Web client that runs in a browser tab (not the BonBon application)
+reads your pages from another origin, so your CORS policy applies (see
+[CORS](cors.md)). A script on another origin cannot read `Content-Location`
+unless the server exposes it, so `webserver` always does, to every origin the
+policy allows. This was checked in Chrome, Firefox and Safari (`make
+test-browser`).
 
 ## Example
 

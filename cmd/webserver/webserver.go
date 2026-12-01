@@ -322,6 +322,8 @@ func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHas
 		helpText = wsfn.WebserverCorsTopicHelp
 	case "redirects":
 		helpText = wsfn.WebserverRedirectsTopicHelp
+	case "markdown-web", "markdown":
+		helpText = wsfn.WebserverMarkdownWebTopicHelp
 	default:
 		return false
 	}

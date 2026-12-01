@@ -558,7 +558,7 @@ Use the webaccess command to manage users:
 ## Add a User
 
 ~~~bash
-webaccess add access.toml alice
+webaccess update access.toml alice
 # Prompts for password
 ~~~
 
@@ -809,6 +809,10 @@ An entry in origins is one of
 
 An origin of "null" is never allowed: every sandboxed page and local file has
 it, so allowing it allows anyone.
+
+An origin is ASCII. Write an internationalised host in its punycode form
+(xn--caf-dma.example, not café.example): a browser sends it that way and a
+header is ASCII. Other forms are refused when the configuration is loaded.
 
 # DEFAULT BEHAVIOR
 
@@ -1709,15 +1713,26 @@ reverse-proxy, tls, authentication, cors, redirects
 
 {app_name} [OPTIONS]
 
-{app_name} [VERB [PARAMETERS] || CONFIG_FILE] [DOCROOT] [URL]
+{app_name} VERB [PARAMETERS]
+
+{app_name} start [CONFIG_FILE] [DOCROOT] [URL]
 
 # DESCRIPTION
 
 A nimble web server for developing and testing static websites.
 
-{app_name} uses Go's standard HTTP libraries and supports both HTTP/1.1 and
-HTTP/2 out of the box. It provides a minimal set of features useful for
-developing and testing web services that leverage static content.
+{app_name} serves a directory of files over HTTP or HTTPS using Go's standard
+HTTP library (HTTP/2 over HTTPS). It also
+
+- refuses to serve dot files such as .git and .htaccess
+- serves Markdown pages to Markdown Web browsers (help topic markdown-web)
+- applies a CORS policy (cors)
+- protects routes with Basic authentication (auth)
+- serves HTTPS (tls)
+- forwards routes to other services (reverse-proxy)
+
+It is configured with a TOML or JSON file (config-file). With no
+configuration it serves the current directory at http://localhost:8000.
 
 # OPTIONS
 
@@ -1735,11 +1750,19 @@ developing and testing web services that leverage static content.
 
 # VERBS
 
+help [TOPIC]
+: display help (this message) or help for TOPIC
+
 init CONFIG_FILE
-: creates a configuration file
+: creates a configuration file. Give it a name ending in .toml or .json.
+  start loads webserver.toml or webserver.json from the current directory
+  when it finds one.
 
 start [CONFIG_FILE] [DOCROOT] [URL]
-: starts the web server
+: starts the web server. An argument ending in .toml or .json is a
+  configuration file, one containing :// is a URL (http or https), and
+  anything else is the document root. With no arguments it serves the
+  current directory at http://localhost:8000.
 
 htdocs CONFIG_FILE DOCROOT
 : sets the document root in configuration
@@ -1753,30 +1776,44 @@ cert_pem CONFIG_FILE PATH
 key_pem CONFIG_FILE PATH
 : sets TLS key file path
 
-auth CONFIG_FILE TYPE
-: sets authentication type (e.g., Basic)
-
 access CONFIG_FILE FILE
-: sets external access control file
+: sets the access control file, written by the webaccess command (see the
+  auth topic)
 
 # EXAMPLES
 
-Run web server using the content in the current directory:
+Serve the current directory at http://localhost:8000:
 
 ~~~
 {app_name} start
 ~~~
 
-Run web server using a specified directory:
+Serve a directory:
 
 ~~~
-   {app_name} start /www/htdocs
+{app_name} start /www/htdocs
 ~~~
 
-Run with specific configuration file:
+Serve a directory on another port:
 
 ~~~
-   {app_name} start /etc/{app_name}
+{app_name} start /www/htdocs http://localhost:8080
+~~~
+
+Use a configuration file:
+
+~~~
+{app_name} start /etc/{app_name}.toml
+~~~
+
+Create a configuration file, set its document root and address, then start
+(with no file named, start loads webserver.toml from the current directory):
+
+~~~
+{app_name} init webserver.toml
+{app_name} htdocs webserver.toml ./public
+{app_name} url webserver.toml http://localhost:8080
+{app_name} start
 ~~~
 
 # EXIT STATUS
@@ -1875,10 +1912,11 @@ config-file        Configuration file format and options
 reverse-proxy      Forward requests to backend services
 static-website     Serving static websites
 static-with-api    Example: Static site with dynamic API backend
-tls               HTTPS/TLS configuration
-auth              Authentication setup
-cors              Cross-Origin Resource Sharing
-redirects         URL redirection rules
+tls                HTTPS/TLS configuration
+auth               Authentication setup
+cors               Cross-Origin Resource Sharing
+redirects          URL redirection rules
+markdown-web       Serving Markdown pages to Markdown Web browsers
 
 Use '{app_name} help TOPIC' or '{app_name} -help TOPIC' for more information.
 `
@@ -2013,6 +2051,9 @@ Prefix is stripped before forwarding:
 
 - /api/users -> proxied to http://backend:9000/users
 - Query parameters preserved: /api/search?q=test -> /search?q=test
+- The path is forwarded as the client sent it: an encoded slash stays
+  encoded (/api/one%2Ftwo -> /one%2Ftwo), so a key that contains a slash is
+  one path segment to the backend
 - All HTTP methods supported
 
 # PREFIX RULES
@@ -2121,21 +2162,13 @@ Protection is ALWAYS enabled, cannot be disabled.
 
 # INDEX FILES
 
-Directory requests do NOT automatically serve index.html.
+A request for a directory is answered with the index.html in it, if there is
+one: /sub/ sends /sub/index.html. A directory requested without its trailing
+slash (/sub) is redirected to the one with it (/sub/) with a 301. A directory
+with no index.html is listed, dot files left out.
 
-Option 1: Request index.html directly
-
-Option 2: Configure redirects:
-
-~~~toml
-redirects_csv = "redirects.csv"
-~~~
-
-In redirects.csv:
-
-~~~csv
-"/","/index.html"
-~~~
+A Markdown Web browser asking for a directory is sent index.md instead if
+there is one (see the markdown-web topic).
 
 # CONTENT TYPES
 
@@ -2151,17 +2184,13 @@ Custom MIME types:
 
 # GZIPPED FILES
 
-Files with .gz extension served with Content-Encoding: gzip:
+Files ending in .json.gz and .js.gz are sent with Content-Encoding: gzip.
+Their Content-Type is application/gzip, not the type of the file inside.
 
-- data.json.gz -> Content-Type: application/json; Content-Encoding: gzip
-- script.js.gz -> Content-Type: text/javascript; Content-Encoding: gzip
+# CONDITIONAL AND RANGE REQUESTS
 
-# PERFORMANCE
-
-Highly optimized using Go's http.FileServer:
-- Efficient file descriptor usage
-- Minimal memory allocation
-- Supports HTTP/2
+Files are served by Go's http.FileServer, which answers If-Modified-Since
+with 304 and Range requests with 206, or 416 when the range cannot be met.
 
 # SEE ALSO
 
@@ -2470,11 +2499,15 @@ routes = [ PATH, ... ]
 Basic HTTP authentication for protecting access to web services.
 Users managed via webaccess command line tool.
 
+The realm, auth_name, is shown by the browser in its login box and is sent in
+an HTTP header, and a header is ASCII. It must be printable ASCII; anything
+else, such as an accented letter, is a configuration error (exit 78) when the
+file is loaded. A quote or backslash in it is escaped.
+
 # USER MANAGEMENT
 
 ~~~bash
 webaccess init access.toml
-webaccess add access.toml alice
 webaccess update access.toml alice
 webaccess remove access.toml alice
 webaccess list access.toml
@@ -2482,12 +2515,12 @@ webaccess list access.toml
 
 # PASSWORD ENCRYPTION
 
-Supported methods (default: argon2id):
+Set in the access file, which webaccess writes (default: argon2id):
 
-- argon2id: Most secure (recommended)
+- argon2id: recommended
 - pbkdf2: NIST-approved
-- sha512: Legacy
-- md5: Legacy - NOT RECOMMENDED
+- sha512: DO NOT USE. It does not protect the password.
+- md5: DO NOT USE. It is not salted and is easily broken.
 
 ~~~toml
 encryption = "argon2id"
@@ -2650,6 +2683,10 @@ An entry in origins is one of
 
 An origin of "null" is never allowed: every sandboxed page and local file has
 it, so allowing it allows anyone.
+
+An origin is ASCII. Write an internationalised host in its punycode form
+(xn--caf-dma.example, not café.example): a browser sends it that way and a
+header is ASCII. Other forms are refused when the configuration is loaded.
 
 # DEFAULT BEHAVIOR
 
@@ -2848,6 +2885,109 @@ Redirect Loop:
 config-file, reverse-proxy, static-website
 `
 
+	// WebserverMarkdownWebTopicHelp provides Markdown Web documentation
+	WebserverMarkdownWebTopicHelp = `% {app_name} Markdown Web | version {version} {release_hash}
+% R. S. Doiel
+% {release_date}
+
+# NAME
+
+markdown-web - Serving Markdown pages to Markdown Web browsers
+
+# SYNOPSIS
+
+No configuration is needed. Put Markdown files in the document root.
+
+# DESCRIPTION
+
+The Markdown Web treats Markdown files as pages, the way the HTML web treats
+HTML. BonBon is a browser for it. A Markdown Web browser asks for a page with
+Accept: text/markdown, text/x-opml, and expects text/markdown back.
+
+{app_name} serves the files you give it. It does not render, search or change
+a page.
+
+# CONTENT TYPES
+
+.md and .markdown
+: text/markdown; charset=utf-8
+
+.opml
+: text/x-opml; charset=utf-8
+
+# ONE ADDRESS, TWO FORMATS
+
+When a request has text/markdown in its Accept header (and a quality value
+above zero) and the address is one of these, the Markdown file is sent if it
+exists:
+
+/docs/
+: /docs/index.md
+
+/about.html
+: /about.md
+
+/about
+: /about.md
+
+The answer carries Content-Location naming the file that was sent, for
+example /docs/index.md, and Vary: Accept. Content-Location is percent-encoded,
+because a header is ASCII: a file named café.md is reported as /caf%C3%A9.md. Any other client gets what it
+always got, HTML at the same address. If there is no Markdown file, the HTML
+is sent; a client is never refused for asking for Markdown.
+
+# WELL-KNOWN FILES
+
+{app_name} never serves a path with a dot-prefixed part (.git, .htaccess). Two
+files are the exception, because the Markdown Web looks for them in a
+.well-known directory:
+
+toc.opml
+: an OPML table of contents; a browser uses it to find the previous and next
+  pages
+
+bonbon.json
+: settings for the site, such as the address of its search
+
+They are served from /.well-known/ and from the .well-known directory of any
+folder that has its own, for example /scripting/.well-known/toc.opml.
+Nothing else in a .well-known directory is served, and nothing under any
+other dot directory is, even if it has a .well-known inside it.
+
+# BROWSERS ON ANOTHER ORIGIN
+
+A Markdown Web client that runs in a browser tab (not the BonBon application)
+reads your pages from another origin, so your CORS policy applies. A script on
+another origin cannot read Content-Location unless the server exposes it, and
+{app_name} always does, to every origin the policy allows. See the cors topic.
+
+# EXAMPLE
+
+~~~bash
+mkdir -p htdocs/.well-known
+echo '# Hello' > htdocs/index.md
+echo '<h1>Hello</h1>' > htdocs/index.html
+{app_name} start htdocs
+
+curl -si -H 'Accept: text/markdown' http://localhost:8000/
+curl -si http://localhost:8000/
+~~~
+
+The first request returns index.md as text/markdown with
+Content-Location: /index.md. The second returns index.html.
+
+# NOT PROVIDED
+
+Site search (urlSearch in bonbon.json), live update over a websocket
+(urlUpdateSocket), writing toc.opml from your files, reading front matter and
+stripping HTML. The site's author or the browser does those. Write toc.opml
+and bonbon.json by hand.
+
+# SEE ALSO
+
+cors, static-website, config-file
+`
+
 	// Webaccess help text constants for the webaccess command
 	// These are command-specific help topics
 
@@ -2893,11 +3033,9 @@ web server framework.
 init CONFIG_FILE
 : creates an access control configuration file
 
-add CONFIG_FILE USERNAME
-: adds a user and prompts for password
-
 update CONFIG_FILE USERNAME
-: updates a user's password
+: adds a user, or changes the password of a user that exists; prompts for
+  the password
 
 remove CONFIG_FILE USERNAME
 : removes a user
@@ -3111,7 +3249,7 @@ Use this tool to manage users in the access control file.
 ## Adding Users
 
 ~~~bash
-{app_name} add /etc/wsfn/access.toml alice
+{app_name} update /etc/wsfn/access.toml alice
 ~~~
 
 You will be prompted for a password. The password is encrypted and
@@ -3197,8 +3335,8 @@ Consider rate limiting to prevent brute force attacks.
 2. Add users:
 
 ~~~bash
-{app_name} add /etc/wsfn/access.toml alice
-{app_name} add /etc/wsfn/access.toml bob
+{app_name} update /etc/wsfn/access.toml alice
+{app_name} update /etc/wsfn/access.toml bob
 ~~~
 
 3. Configure webserver:
@@ -3260,34 +3398,26 @@ This creates a file with:
 - Default encryption (argon2id)
 - Empty user list
 
-## add - Add a New User
+## update - Add a User or Change a Password
 
-Adds a new user to the access control file.
-
-~~~bash
-{app_name} add access.toml alice
-~~~
-
-The command will prompt you for a password for the user.
-The password is encrypted and stored securely.
-
-### Multiple Users
-
-~~~bash
-{app_name} add access.toml alice
-{app_name} add access.toml bob
-{app_name} add access.toml charlie
-~~~
-
-## update - Update User Password
-
-Updates an existing user's password.
+Adds a user to the access control file, or changes the password of a user
+that is already in it.
 
 ~~~bash
 {app_name} update access.toml alice
 ~~~
 
-You will be prompted for a new password.
+The command asks for the password on the terminal; what you type is not shown.
+The password is stored as the encryption method of the file says (see the
+encryption topic). The username is required: without one the command exits 2.
+
+### Multiple Users
+
+~~~bash
+{app_name} update access.toml alice
+{app_name} update access.toml bob
+{app_name} update access.toml charlie
+~~~
 
 ## remove - Remove a User
 
@@ -3307,39 +3437,32 @@ Lists all users in the access control file.
 {app_name} list access.toml
 ~~~
 
-Output format:
+Output is one username per line, sorted:
 
 ~~~
-Users in access.toml:
-  alice
-  bob
-  charlie
+alice
+bob
+charlie
 ~~~
 
 # BATCH OPERATIONS
 
 ## Add Multiple Users
 
-Use a script to add multiple users:
+A script can add several users, but each one is asked for a password on the
+terminal, so the script has to be run from one:
 
 ~~~bash
 #!/bin/bash
 for user in alice bob charlie; do
   echo "Adding user: $user"
-  {app_name} add access.toml "$user"
+  {app_name} update access.toml "$user"
 done
 ~~~
 
-## Import Users from File
-
-Read usernames from a file and add them:
-
-~~~bash
-#!/bin/bash
-while read -r user; do
-  {app_name} add access.toml "$user"
-done < users.txt
-~~~
+The password is read from the terminal, not from standard input, so it cannot
+be piped in, and redirecting standard input (for example from a file of
+usernames) makes the command fail with exit 74.
 
 # EXAMPLES
 
@@ -3347,7 +3470,7 @@ done < users.txt
 
 ~~~bash
 {app_name} init access.toml
-{app_name} add access.toml admin
+{app_name} update access.toml admin
 # Enter password when prompted
 ~~~
 
@@ -3429,27 +3552,25 @@ encryption = "pbkdf2"
 - SHA-1 hash function
 - 32 byte output
 
-## sha512 (Legacy)
+## sha512 (DO NOT USE)
 
-SHA-512 hash. Not recommended for new deployments.
+**It does not protect the password.** The value this method stores in the
+access file contains the password itself, so anyone who can read the file can
+read the passwords. It is kept only so that an existing access file still
+loads. Use argon2id and set the passwords again.
 
 ~~~toml
 encryption = "sha512"
 ~~~
 
-SHA-512 is cryptographically secure but lacks built-in salting
-in some configurations.
+## md5 (DO NOT USE)
 
-## md5 (Legacy - NOT RECOMMENDED)
-
-MD5 hash. **Not secure** - included only for backward compatibility.
+MD5 hash. **Not secure**: it is not salted and it is cryptographically
+broken. It is kept only so that an existing access file still loads.
 
 ~~~toml
 encryption = "md5"
 ~~~
-
-MD5 is cryptographically broken and should not be used for
-new deployments.
 
 # SETTING ENCRYPTION METHOD
 
@@ -3470,8 +3591,8 @@ The encryption method is set in the access control file:
 |--------|----------|-------|----------------|
 | argon2id | Excellent | Slow | Recommended |
 | pbkdf2 | Good | Medium | Good alternative |
-| sha512 | Medium | Fast | Legacy only |
-| md5 | Poor | Very Fast | Avoid |
+| sha512 | None (password stored in the clear) | Fast | Do not use |
+| md5 | Poor (not salted) | Very Fast | Do not use |
 
 ## argon2id
 
@@ -3492,15 +3613,14 @@ The encryption method is set in the access control file:
 
 ## sha512
 
-- **Security**: Medium (no salt in some configs)
-- **Output**: 64 bytes
-- **Use**: Legacy compatibility only
+- **Security**: None. The stored value contains the password itself.
+- **Use**: Do not use. Kept so that an existing access file still loads.
 
 ## md5
 
-- **Security**: Poor (cryptographically broken)
+- **Security**: Poor (not salted, cryptographically broken)
 - **Output**: 16 bytes
-- **Use**: Avoid - for backward compatibility only
+- **Use**: Do not use. Kept so that an existing access file still loads.
 
 # MIGRATING ENCRYPTION
 
@@ -3515,8 +3635,8 @@ To change the encryption method for existing users:
 {app_name} init access-new.toml
 
 # Add users with new encryption
-{app_name} add access-new.toml alice
-{app_name} add access-new.toml bob
+{app_name} update access-new.toml alice
+{app_name} update access-new.toml bob
 
 # Replace old file
 mv access-new.toml access.toml
@@ -3641,8 +3761,8 @@ The password encryption method to use.
 **Supported values:**
 - "argon2id" - Recommended (default)
 - "pbkdf2" - NIST-approved
-- "sha512" - Legacy
-- "md5" - Legacy, not recommended
+- "sha512" - do not use; it does not protect the password
+- "md5" - do not use; it is not salted
 
 ~~~toml
 encryption = "argon2id"

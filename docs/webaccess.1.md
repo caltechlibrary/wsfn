@@ -39,11 +39,9 @@ web server framework.
 init CONFIG_FILE
 : creates an access control configuration file
 
-add CONFIG_FILE USERNAME
-: adds a user and prompts for password
-
 update CONFIG_FILE USERNAME
-: updates a user's password
+: adds a user, or changes the password of a user that exists; prompts for
+  the password
 
 remove CONFIG_FILE USERNAME
 : removes a user

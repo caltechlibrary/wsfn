@@ -3,6 +3,8 @@
 
 - [x] Drop the 32-bit Raspberry Pi build (`Linux-armv7l`, `GOARM=7`) from the Makefile and any release check (workspace DR-0018). Done 2026-12-01 with the Makefile move to the irdmtools template (wsfn/DR-0001). 64-bit Raspberry Pi OS stays covered by `Linux-aarch64`. Already-published releases are left as they are.
 - [ ] Write the upgrade note in `codemeta.json`'s `releaseNotes` for the next release (required by DR-0014 and DR-0020, wsfn/DR-0001, wsfn/DR-0003): usage errors now exit 2, not 1; `webserver` exits 66, 73, 75, 77 or 78 where it exited 1; a POST to a static path is 405, not a file; `OPTIONS` is 204; **a `[cors]` section that used to be ignored is now enforced** (a page on an origin the file does not list can no longer read), a `[cors]` section with no origin is exit 78, and `StaticRouter` alone no longer answers any origin.
+- [ ] Also for the upgrade note (wsfn/DR-0005, the header-encoding fixes; the original bug was COLD issue #85, `be4c33f`): a realm (`auth_name`) that is not printable ASCII is now exit 78 where it used to load; a CORS origin that is not ASCII is too (write the punycode form); `Content-Location` for a file name with non-ASCII characters or spaces is now percent-encoded; the reverse proxy forwards `%2F` as `%2F` and no longer turns it into `/`.
+- [ ] Header encoding, not done: try RFC 7617's `charset="UTF-8"` on the Basic challenge so browsers encode non-ASCII passwords as UTF-8 (untested); and look in `dataset` at `datasetd`'s `X-Validation-Errors` header, which `FormatValidationErrors` builds from record content with no ASCII handling (not examined for this bug; its redirects use Go's `http.Redirect`, also not examined).
 - [ ] Report undecoded keys when a configuration loads (BurntSushi/toml `MetaData.Undecoded()`, `json.Decoder.DisallowUnknownFields`): a misspelt key such as `methos` is silently dropped, which is how the CORS section went wrong unnoticed (wsfn/DR-0003).
 - [ ] Release version for the next release is v0.1.1 (author, 2026-12-01); the upgrade note above is still needed.
 - [x] `Content-Location` is exposed to every allowed origin by default (wsfn/DR-0004), because a cross-origin page cannot see it otherwise (Chrome 157, Firefox 161, Safari 27.2). Mention it in the upgrade note: every CORS response now carries `Access-Control-Expose-Headers`. Still to check: Safari after this change, the BonBon app and the in-browser demo.
@@ -14,6 +16,14 @@
 - [ ] Give the programs a `-help topics` listing so the build can write a page per topic into `docs/`, as `irdmtools` does.
 - [ ] Run `./release.bash --dry-run` and a full `make release` once, from a clean committed tree, since neither was run when the Makefile was changed. `release-check` correctly refuses until `make generate` has run against the commit.
 - [ ] `webserver start` still lets `-quiet` do nothing: the flag is accepted and ignored in both programs.
+- [ ] **Found in the help text pass (2026-12-01), checked against the running program, not decided:**
+  - **The `sha512` password method stores the password in the clear.** `UpdateAccess` calls `h.Sum([]byte(password))` on a hash that was never written to, which appends the hash of nothing to the password. Measured: the stored key is 92 bytes and starts with the plaintext password; login still works. `md5` ignores the salt. Fix or remove both; the help says not to use them.
+  - **`[redirects]` and `redirects_csv` do nothing.** `RedirectRouter` and its helpers exist, but `Run()` never uses them. A configured `/old/` to `/sub/` returned 404. The `redirects` help topic documents a working feature.
+  - **`[content_types]` does nothing** (`.xml` configured as `application/x-probe-xml` was served as `application/xml`). Same as the gap in "After v0.1.1" below, but the help and the `init` template advertise it, so it is a broken feature, not only an embedding gap.
+  - **The documented defaults for `[http]` and `[https]` (`localhost`, 8000, 8443) are not implemented.** `[http]` with a host and no port exits 69 ("missing port in address"; it should be a configuration error, 78); with a port and no host it listens on **all interfaces**, not localhost; an empty `[http]` binds port 80. `init` writes both values explicitly, so only hand-written files hit it.
+  - **`.json.gz` and `.js.gz` are sent as `application/gzip` with `Content-Encoding: gzip`**, not as the type of the file inside, so a `<script src="x.js.gz">` would not run. The help now says what it does; the type should probably be the inner one.
+  - **`webserver init` with no name writes `webservice.toml`, but `start` only auto-loads `webserver.toml` or `webserver.json`.** The help now always gives an explicit name.
+  - **Eight help constants in `helptext.go` are used by nothing** (`WsfnMainHelp`, `ReverseProxyTopicHelp`, `StaticServingTopicHelp`, `AuthenticationTopicHelp`, `CorsTopicHelp`, `RedirectsTopicHelp`, `TlsTopicHelp`, `ConfigurationTopicHelp`: lines 27 to 1694, almost half the file). They are an older duplicate set that drifted. They are exported, so deleting them is an API change; decision needed.
 - [ ] `ioutil` is deprecated throughout `wsfn.go` and `cmd/webserver`; `golang.org/x/crypto/ssh/terminal` is deprecated for `golang.org/x/term` (already in `go.sum`). Do them in their own commit, per the no-incidental-reformat rule.
 
 + [ ] `.mjs` files need to be served as "text/javascript" per https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules
@@ -55,3 +65,5 @@ CORS at all. Four gaps, in order of importance:
       See https://github.com/scripting/BonBon/tree/main/docs 
 
       This repo documents the Markdown Web and the BonBon browser. I would like to update the web server that is part of wsfn repository to support the Markdown Web.
+
+- [ ] issue #? Plan and add support for single sign-on, example Shibboleth and other SAML based SSO systems

@@ -115,6 +115,48 @@ func sendError(w http.ResponseWriter, r *http.Request, status int, message strin
 	w.Write(append(src, '\n'))
 }
 
+// printableASCII returns true if s has only printable ASCII characters
+// (0x20 to 0x7e). An HTTP header value is bytes, not UTF-8: a browser reads
+// every byte above 0x7f as ISO-8859-1, so a UTF-8 rune in a header arrives
+// mangled (and some runtimes refuse it outright; COLD hit this in its
+// Location headers, cold#85).
+func printableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// basicChallenge returns the WWW-Authenticate value for a Basic realm. It is
+// always one valid ASCII header: a quote or backslash in the realm is escaped,
+// and any character that cannot go in a header (non-ASCII, a control
+// character, a line break) is replaced with "?" so nothing reaches the browser
+// mangled and no header can be injected. Validate refuses such a realm in a
+// configuration; this is the second line of defence.
+//
+// @param realm {string} the realm from the configuration
+// @returns {string} the header value, e.g. Basic realm="Restricted Area"
+// @example
+//
+//	w.Header().Set("WWW-Authenticate", basicChallenge("Restricted Area"))
+func basicChallenge(realm string) string {
+	var sb strings.Builder
+	for _, r := range realm {
+		switch {
+		case r == '"' || r == '\\':
+			sb.WriteByte('\\')
+			sb.WriteRune(r)
+		case r < 0x20 || r > 0x7e:
+			sb.WriteByte('?')
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	return `Basic realm="` + sb.String() + `"`
+}
+
 // StaticMethodRouter wraps a handler that serves static files so only the
 // methods a static service answers get through: GET and HEAD. Anything else is
 // answered 405 with an Allow header, not a file. OPTIONS is answered by

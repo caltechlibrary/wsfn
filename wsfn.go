@@ -200,7 +200,9 @@ func MarkdownWebRouter(fs http.FileSystem, next http.Handler) http.Handler {
 					if serr == nil && info.Mode().IsRegular() {
 						w.Header().Add("Vary", "Accept")
 						if AcceptsMarkdown(r.Header.Get("Accept")) {
-							w.Header().Set("Content-Location", alt)
+							// A header is ASCII and a URI reference has no raw
+							// spaces or UTF-8: percent-encode the path.
+							w.Header().Set("Content-Location", (&url.URL{Path: alt}).EscapedPath())
 							r2 := r.Clone(r.Context())
 							r2.URL.Path = alt
 							r2.URL.RawPath = ""
@@ -555,7 +557,16 @@ func (rps *ReverseProxyService) ReverseProxyRouter(next http.Handler) http.Handl
 			
 			// Update the request URL and Host
 			req.URL.Path = remainingPath
-			req.URL.RawPath = remainingPath
+			// Keep the encoding the client used: RawPath is set only when
+			// the path has an encoding that differs from the default
+			// (an encoded slash, %2F, is the usual one), and the backend has
+			// to see that, not the decoded path. Overwriting it with the
+			// decoded path turned /api/one%2Ftwo into /one/two.
+			if req.URL.RawPath != "" && strings.HasPrefix(req.URL.RawPath, longestPrefix) {
+				req.URL.RawPath = strings.TrimPrefix(req.URL.RawPath, longestPrefix)
+			} else {
+				req.URL.RawPath = ""
+			}
 			req.URL.Scheme = targetURL.Scheme
 			req.URL.Host = targetURL.Host
 			
@@ -652,14 +663,47 @@ type Secrets struct {
 
 // LoadAccess loads a TOML or JSON access file.
 func LoadAccess(fName string) (*Access, error) {
+	var (
+		a   *Access
+		err error
+	)
 	switch {
 	case strings.HasSuffix(fName, ".toml"):
-		return loadAccessTOML(fName)
+		a, err = loadAccessTOML(fName)
 	case strings.HasSuffix(fName, ".json"):
-		return loadAccessJSON(fName)
+		a, err = loadAccessJSON(fName)
 	default:
 		return nil, UsageError(fmt.Errorf("%q, unsupported format", fName))
 	}
+	if err != nil {
+		return nil, err
+	}
+	if err = a.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", fName, err)
+	}
+	return a, nil
+}
+
+// Validate checks the access settings can be sent: the realm (auth_name) is
+// a label in a WWW-Authenticate header, and an HTTP header is ASCII, so a
+// realm with non-ASCII characters or control characters is a configuration
+// error (exit 78), not a label that reaches the browser mangled. A nil *Access
+// is valid.
+//
+// @returns {error} nil, or an error of class ExitConfig naming auth_name
+// @example
+//
+//	if err := access.Validate(); err != nil {
+//		log.Fatal(err)
+//	}
+func (a *Access) Validate() error {
+	if a == nil {
+		return nil
+	}
+	if !printableASCII(a.AuthName) {
+		return ConfigError(fmt.Errorf("access: auth_name %q must be printable ASCII, because it is sent in an HTTP header", a.AuthName))
+	}
+	return nil
 }
 
 // loadAccessTOML loads a TOML acces file.
@@ -857,7 +901,7 @@ func (a *Access) Handler(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 		if a.isAccessRoute(req.URL.Path) {
-			res.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, a.AuthName))
+			res.Header().Set("WWW-Authenticate", basicChallenge(a.AuthName))
 			// Check to see if we've previously authenticated.
 			username, password, ok := req.BasicAuth()
 			if ok == false {
@@ -887,7 +931,7 @@ func AccessHandler(next http.Handler, a *Access) http.Handler {
 	}
 	return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 		if a.isAccessRoute(req.URL.Path) {
-			res.Header().Set("WWW-Authenticate", fmt.Sprintf(`Basic realm="%s"`, a.AuthName))
+			res.Header().Set("WWW-Authenticate", basicChallenge(a.AuthName))
 			// Check to see if we've previously authenticated.
 			username, password, ok := req.BasicAuth()
 			if ok == false {
@@ -1292,6 +1336,9 @@ func LoadWebService(setup string) (*WebService, error) {
 	if err := ws.CORS.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", setup, err)
 	}
+	if err := ws.Access.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
 	// If AccessFile set is set overwrite .Access ...
 	if ws.AccessFile != "" {
 		ws.Access, err = LoadAccess(ws.AccessFile)
@@ -1471,6 +1518,9 @@ func (w *WebService) Run() error {
 	log.Printf("Document root %s", w.DocRoot)
 	// A policy that cannot work is refused before listening.
 	if err = w.CORS.Validate(); err != nil {
+		return err
+	}
+	if err = w.Access.Validate(); err != nil {
 		return err
 	}
 	if w.Http != nil {

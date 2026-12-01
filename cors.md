@@ -106,6 +106,10 @@ An entry in origins is one of
 An origin of "null" is never allowed: every sandboxed page and local file has
 it, so allowing it allows anyone.
 
+An origin is ASCII. Write an internationalised host in its punycode form
+(xn--caf-dma.example, not café.example): a browser sends it that way and a
+header is ASCII. Other forms are refused when the configuration is loaded.
+
 # DEFAULT BEHAVIOR
 
 With no [cors] section any origin may read (Access-Control-Allow-Origin: *)

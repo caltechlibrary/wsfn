@@ -10,15 +10,26 @@ webserver - A nimble web server
 
 webserver [OPTIONS]
 
-webserver [VERB [PARAMETERS] || CONFIG_FILE] [DOCROOT] [URL]
+webserver VERB [PARAMETERS]
+
+webserver start [CONFIG_FILE] [DOCROOT] [URL]
 
 # DESCRIPTION
 
 A nimble web server for developing and testing static websites.
 
-webserver uses Go's standard HTTP libraries and supports both HTTP/1.1 and
-HTTP/2 out of the box. It provides a minimal set of features useful for
-developing and testing web services that leverage static content.
+webserver serves a directory of files over HTTP or HTTPS using Go's standard
+HTTP library (HTTP/2 over HTTPS). It also
+
+- refuses to serve dot files such as .git and .htaccess
+- serves Markdown pages to Markdown Web browsers (help topic markdown-web)
+- applies a CORS policy (cors)
+- protects routes with Basic authentication (auth)
+- serves HTTPS (tls)
+- forwards routes to other services (reverse-proxy)
+
+It is configured with a TOML or JSON file (config-file). With no
+configuration it serves the current directory at http://localhost:8000.
 
 # OPTIONS
 
@@ -36,11 +47,19 @@ developing and testing web services that leverage static content.
 
 # VERBS
 
+help [TOPIC]
+: display help (this message) or help for TOPIC
+
 init CONFIG_FILE
-: creates a configuration file
+: creates a configuration file. Give it a name ending in .toml or .json.
+  start loads webserver.toml or webserver.json from the current directory
+  when it finds one.
 
 start [CONFIG_FILE] [DOCROOT] [URL]
-: starts the web server
+: starts the web server. An argument ending in .toml or .json is a
+  configuration file, one containing :// is a URL (http or https), and
+  anything else is the document root. With no arguments it serves the
+  current directory at http://localhost:8000.
 
 htdocs CONFIG_FILE DOCROOT
 : sets the document root in configuration
@@ -54,30 +73,44 @@ cert_pem CONFIG_FILE PATH
 key_pem CONFIG_FILE PATH
 : sets TLS key file path
 
-auth CONFIG_FILE TYPE
-: sets authentication type (e.g., Basic)
-
 access CONFIG_FILE FILE
-: sets external access control file
+: sets the access control file, written by the webaccess command (see the
+  auth topic)
 
 # EXAMPLES
 
-Run web server using the content in the current directory:
+Serve the current directory at http://localhost:8000:
 
 ~~~
 webserver start
 ~~~
 
-Run web server using a specified directory:
+Serve a directory:
 
 ~~~
-   webserver start /www/htdocs
+webserver start /www/htdocs
 ~~~
 
-Run with specific configuration file:
+Serve a directory on another port:
 
 ~~~
-   webserver start /etc/webserver
+webserver start /www/htdocs http://localhost:8080
+~~~
+
+Use a configuration file:
+
+~~~
+webserver start /etc/webserver.toml
+~~~
+
+Create a configuration file, set its document root and address, then start
+(with no file named, start loads webserver.toml from the current directory):
+
+~~~
+webserver init webserver.toml
+webserver htdocs webserver.toml ./public
+webserver url webserver.toml http://localhost:8080
+webserver start
 ~~~
 
 # EXIT STATUS
@@ -176,10 +209,11 @@ config-file        Configuration file format and options
 reverse-proxy      Forward requests to backend services
 static-website     Serving static websites
 static-with-api    Example: Static site with dynamic API backend
-tls               HTTPS/TLS configuration
-auth              Authentication setup
-cors              Cross-Origin Resource Sharing
-redirects         URL redirection rules
+tls                HTTPS/TLS configuration
+auth               Authentication setup
+cors               Cross-Origin Resource Sharing
+redirects          URL redirection rules
+markdown-web       Serving Markdown pages to Markdown Web browsers
 
 Use 'webserver help TOPIC' or 'webserver -help TOPIC' for more information.
 
