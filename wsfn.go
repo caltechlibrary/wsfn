@@ -61,13 +61,8 @@ func IsDotPath(p string) bool {
 // or prevent serving a dot file path
 func StaticRouter(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			//w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-			w.Header().Set("Access-Control-Allow-Methods", "GET")
-			w.Header().Set("Access-Control-Allow-Headers",
-				"Accept, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization")
-		}
+		// CORS is the CORSPolicy's job, applied once in Run; this router no
+		// longer answers any origin with itself.
 		// If given a dot file path, send forbidden, whatever the method
 		if IsDotPath(r.URL.Path) == true && IsWellKnownFile(r.URL.Path) == false {
 			sendError(w, r, http.StatusForbidden, "Forbidden")
@@ -104,18 +99,47 @@ func StaticRouter(next http.Handler) http.Handler {
 	})
 }
 
-// wellKnownFiles are the only dot paths we serve. The Markdown Web
-// (BonBon) looks for a table of contents and a site settings file there.
+// wellKnownFiles are the only files served from a .well-known directory.
+// The Markdown Web (BonBon) looks for a table of contents and a site settings
+// file there.
 var wellKnownFiles = map[string]bool{
-	"/.well-known/toc.opml":    true,
-	"/.well-known/bonbon.json": true,
+	"toc.opml":    true,
+	"bonbon.json": true,
 }
 
-// IsWellKnownFile returns true if p is one of the few files under
-// /.well-known/ that are served even though the dot file guard
-// otherwise refuses dot paths.
+// IsWellKnownFile returns true if p is one of the few files in a
+// .well-known directory that are served even though the dot file guard
+// otherwise refuses dot paths: toc.opml and bonbon.json, in /.well-known/ or
+// in the .well-known directory of any folder (/a/b/.well-known/toc.opml),
+// because a folder of a Markdown Web site may have its own. The path must be
+// clean and absolute, and .well-known must be its only dot part: nothing
+// under .git/ or another dot directory is exempted, and neither is a second
+// .well-known.
+//
+// @param p {string} a URL path such as /.well-known/toc.opml
+// @returns {bool} true only for toc.opml or bonbon.json directly inside a .well-known directory
+// @example
+//
+//	IsWellKnownFile("/docs/.well-known/bonbon.json") // true
+//	IsWellKnownFile("/.git/.well-known/toc.opml")    // false
 func IsWellKnownFile(p string) bool {
-	return wellKnownFiles[p]
+	if !strings.HasPrefix(p, "/") || p != path.Clean(p) {
+		return false
+	}
+	dir, name := path.Split(p)
+	if !wellKnownFiles[name] {
+		return false
+	}
+	parts := strings.Split(strings.Trim(dir, "/"), "/")
+	if parts[len(parts)-1] != ".well-known" {
+		return false
+	}
+	for _, part := range parts[:len(parts)-1] {
+		if strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return true
 }
 
 // AcceptsMarkdown returns true if an Accept header value asks for
@@ -549,53 +573,39 @@ func (rps *ReverseProxyService) ReverseProxyRouter(next http.Handler) http.Handl
 // NOTE: merged from cors.go into wsfn.go
 //
 
-// CORSPolicy defines the policy elements for our CORS settings.
+// CORSPolicy defines the Cross-Origin Resource Sharing policy of a web
+// service. The methods that apply it (Validate, MatchOrigin, Handler) are in
+// cors.go, which also says what the Fetch Standard allows.
+//
+// The Access-Control-Allow-Origin header holds one origin, "*" or "null", so
+// a policy that allows several origins, or every host in a domain, is the
+// server's list: Origin and Origins name what is allowed, and the handler
+// echoes the request's own origin when it matches.
 type CORSPolicy struct {
-	// Origin usually would be set the hostname of the service.
+	// Origin is one allowed origin, e.g. "https://app.example.org". It is
+	// one more entry of Origins.
 	Origin string `json:"origin,omitempty" toml:"origin,omitempty"`
-	// Options to include in the policy (e.g. GET, POST)
+	// Origins are the allowed origins: "https://app.example.org" (scheme,
+	// host and port have to match), "https://*.caltech.edu" (any host in the
+	// domain, one label or more deep), or "*" (any origin).
+	Origins []string `json:"origins,omitempty" toml:"origins,omitempty"`
+	// Methods are the methods a preflight answer allows (e.g. GET, POST).
+	// The default is GET, HEAD and OPTIONS.
+	Methods []string `json:"methods,omitempty" toml:"methods,omitempty"`
+	// Options is the old name of Methods, used only when Methods is empty.
 	Options []string `json:"options,omitempty" toml:"options,omitempty"`
-	// Headers to include in the policy
+	// Headers are the request headers a preflight answer allows. "*" does not
+	// cover Authorization, which has to be named.
 	Headers []string `json:"headers,omitempty" toml:"headers,omitempty"`
-	// ExposedHeaders to include in the policy
+	// ExposedHeaders are the response headers a script may read beyond the
+	// few it always can (e.g. Content-Location).
 	ExposedHeaders []string `json:"exposed_headers,omitempty" toml:"exposed_headers,omitempty"`
-	// AllowCredentials header handling in the policy either true or not set
+	// AllowCredentials sends Access-Control-Allow-Credentials: true to an
+	// allowed origin. It needs named origins, headers and methods, not "*".
 	AllowCredentials bool `json:"allow_credentials,omitempty" toml:"allow_credentials,omitempty"`
-}
-
-// Handler accepts an http.Handler and returns a http.Handler. It
-// Wraps the response with the CORS headers based on configuration
-// in CORSPolicy struct. If cors is nil then it passes thru
-// to next http.Handler unaltered.
-func (cors *CORSPolicy) Handler(next http.Handler) http.Handler {
-	if cors == nil {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			next.ServeHTTP(w, r)
-		})
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cors.Origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", cors.Origin)
-		}
-		if len(cors.Options) > 0 {
-			w.Header().Set("Access-Control-Allow-Methods", strings.Join(cors.Options, ","))
-		}
-		if len(cors.Headers) > 0 {
-			w.Header().Set("Access-Control-Allow-Headers", strings.Join(cors.Headers, ","))
-		}
-		if len(cors.ExposedHeaders) > 0 {
-			w.Header().Set("Access-Control-Expose-Headers", strings.Join(cors.ExposedHeaders, ","))
-		}
-		if cors.AllowCredentials == true {
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-		}
-		// Bailout if we have an OPTIONS preflight request
-		if r.Method == "OPTIONS" {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	// MaxAge is how many seconds a browser may cache a preflight answer.
+	// Zero leaves the browser's own default (5 seconds).
+	MaxAge int `json:"max_age,omitempty" toml:"max_age,omitempty"`
 }
 
 //
@@ -968,17 +978,20 @@ port = "8000"
 #port = "8443"
 
 #
-# CORS policy configuration example adpated from 
-# Mozilla website.
-# See https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
+# CORS policy: which origins may read what this service serves.
+# Without a [cors] section any origin may read (Access-Control-Allow-Origin: *).
+# An origin is a scheme, a host and a port. "https://*.caltech.edu" allows
+# every host in the domain. See "webserver help cors" and
+# https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
 #
 # Uncomment to use.
 #[cors]
-#Access_Control_Origin = "http://foo.example:8000"
-#Access_Control_Allow_Credentials = true
-#Access_Control_Methods = [ "POST", "GET" ]
-#Access_Control_Allow_Headers = [ "X-PINGPONG", "Content-Type" ]
-#Access_Control_Max_Age = 86400
+#origins = [ "https://app.example.org", "https://*.caltech.edu" ]
+#methods = [ "GET", "POST", "OPTIONS" ]
+#headers = [ "Authorization", "Content-Type" ]
+#exposed_headers = [ "X-Request-ID" ]
+#allow_credentials = false
+#max_age = 600
 
 #
 # Managing file extensions to mime types in the
@@ -1276,6 +1289,9 @@ func LoadWebService(setup string) (*WebService, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := ws.CORS.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
 	// If AccessFile set is set overwrite .Access ...
 	if ws.AccessFile != "" {
 		ws.Access, err = LoadAccess(ws.AccessFile)
@@ -1453,6 +1469,10 @@ func (w *WebService) Run() error {
 		}
 	}
 	log.Printf("Document root %s", w.DocRoot)
+	// A policy that cannot work is refused before listening.
+	if err = w.CORS.Validate(); err != nil {
+		return err
+	}
 	if w.Http != nil {
 		log.Printf("Listening for %s", w.Http.String())
 	}
@@ -1494,7 +1514,17 @@ func (w *WebService) Run() error {
 	
 	// Add AccessHandler for authentication
 	handler = AccessHandler(handler, w.Access)
-	
+
+	// Add the CORS policy in front of authentication: a preflight carries no
+	// credentials, so it is answered before a login is asked for, and a 401
+	// carries the headers or the browser cannot read it. The default is any
+	// origin may read, as the documentation says.
+	policy := w.CORS
+	if policy == nil {
+		policy = DefaultCORSPolicy()
+	}
+	handler = policy.Handler(handler)
+
 	// Add RequestLogger for request logging
 	handler = RequestLogger(handler)
 

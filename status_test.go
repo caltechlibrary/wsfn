@@ -92,11 +92,6 @@ func TestStaticStatuses(t *testing.T) {
 			t.Errorf("%s: expected no body for 204, got %q", tt.name, rec.Body.String())
 		}
 	}
-	// A preflight is answered with the CORS headers for the origin.
-	rec := do(site, "OPTIONS", "/file.txt", map[string]string{"Origin": "https://example.org"})
-	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://example.org" {
-		t.Errorf("expected the preflight to name the origin, got %q", got)
-	}
 }
 
 // errorBody decodes the DR-0020 machine-readable error body.
@@ -355,7 +350,7 @@ func TestRedirectAndCORSStatuses(t *testing.T) {
 
 	cors := &CORSPolicy{Origin: "https://example.org", Options: []string{"GET"}}
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
-	rec = do(cors.Handler(next), "OPTIONS", "/x", nil)
+	rec = do(cors.Handler(next), "OPTIONS", "/x", map[string]string{"Origin": "https://example.org", "Access-Control-Request-Method": "GET"})
 	if rec.Code != 204 || rec.Body.Len() != 0 {
 		t.Errorf("expected a preflight to be 204 with no body, got %d %q", rec.Code, rec.Body.String())
 	}

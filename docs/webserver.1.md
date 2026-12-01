@@ -144,7 +144,8 @@ convention for web services).
 
 403
 : a dot path such as .git/ or .htaccess. This is refused whoever asks;
-  /.well-known/toc.opml and /.well-known/bonbon.json are the only exceptions.
+  toc.opml and bonbon.json in a .well-known directory (the site's, or any
+  folder's own) are the only exceptions.
 
 404
 : no such file

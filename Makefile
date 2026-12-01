@@ -2,7 +2,7 @@
 # Makefile for wsfn, a Go package and two command line tools (webserver and
 # webaccess).
 #
-# Everyday targets:   build, test, test-release, check, install, uninstall, clean
+# Everyday targets:   build, test, test-browser, test-release, check, install, uninstall, clean
 # Release targets:    generate, release, dist (see "Releasing" below)
 #
 # A plain `make`, `make build`, `make test` and `make install` need only git,
@@ -73,6 +73,17 @@ $(MAN_PAGES): .FORCE
 test: .FORCE
 	go vet ./...
 	go test ./...
+
+# test-browser loads a page from one origin in real browsers and checks what
+# it can read from wsfn servers with different CORS policies (browsercheck_test.go).
+# It is not part of `make test`: it needs the browsers installed. Chrome and
+# Firefox run headless in a throwaway profile. Safari has no headless mode and
+# opens a visible tab, so it is opt-in:
+#   make test-browser BROWSERS=chrome,firefox,safari
+BROWSERS = chrome,firefox
+
+test-browser: .FORCE
+	BROWSER_CHECK="$(BROWSERS)" go test -tags browsercheck -run BrowserCORS -v .
 
 # test-release runs the tests of release.bash, and of release.ps1 when pwsh is
 # installed. They use throwaway repositories and a stub gh, so nothing reaches

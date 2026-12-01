@@ -52,13 +52,17 @@ whichever version is sent.
 
 `webserver` refuses to serve any path containing a dot-prefixed part
 (`.git`, `.htaccess`, ...). Two files are exempt, because the Markdown Web
-looks for them at the top of a site:
+looks for them in a `.well-known` directory:
 
-- `/.well-known/toc.opml`, an OPML table of contents; browsers use it to
-  find the previous and next pages
-- `/.well-known/bonbon.json`, site settings such as a search address
+- `toc.opml`, an OPML table of contents; browsers use it to find the previous
+  and next pages
+- `bonbon.json`, site settings such as a search address
 
-Nothing else under `/.well-known/` is served.
+They are served from `/.well-known/` and from the `.well-known` directory of
+any folder that has its own, for example `/scripting/.well-known/toc.opml`.
+Nothing else in a `.well-known` directory is served, and nothing under any
+other dot directory is, even if it has a `.well-known` inside it
+(`/a/.git/.well-known/toc.opml` is still a 403).
 
 ## Example
 

@@ -75,8 +75,25 @@ func TestIsWellKnownFile(t *testing.T) {
 		"/.well-known/secret.txt":  false,
 		"/.well-known/":            false,
 		"/.well-known/../.git/x":   false,
-		"/a/.well-known/toc.opml":  false,
 		"/.git/config":             false,
+		// a folder may have its own files (BonBon skill document, "Writing a site")
+		"/a/.well-known/toc.opml":      true,
+		"/a/b/.well-known/bonbon.json": true,
+		"/a/.well-known/secret.txt":    false,
+		"/a/.well-known/":              false,
+		"/a/.well-known":               false,
+		"/a/toc.opml":                  false,
+		// the exemption never reaches a path with any other dot part
+		"/a/.git/.well-known/toc.opml":        false,
+		"/.git/a/.well-known/toc.opml":        false,
+		"/.well-known/.well-known/toc.opml":   false,
+		"/a/.well-known/.hidden/toc.opml":     false,
+		"/a/.well-known/toc.opml/more":        false,
+		"/a/.well-known/../.git/toc.opml":     false,
+		"/a/../.well-known/toc.opml":          false,
+		"//.well-known/toc.opml":              false,
+		"a/.well-known/toc.opml":              false,
+		"":                                    false,
 	}
 	for p, expected := range tests {
 		if got := IsWellKnownFile(p); got != expected {
@@ -99,6 +116,10 @@ func TestMarkdownWeb(t *testing.T) {
 		".well-known/toc.opml":     "<opml/>",
 		".well-known/bonbon.json":  "{}",
 		".well-known/secret.txt":   "no",
+		"docs/.well-known/toc.opml":     "<opml id=\"docs\"/>",
+		"docs/.well-known/bonbon.json":  "{\"cname\": \"docs\"}",
+		"docs/.well-known/secret.txt":   "no",
+		"docs/.git/.well-known/toc.opml": "no",
 		".git/config":              "no",
 	}
 	for name, body := range files {
@@ -136,6 +157,11 @@ func TestMarkdownWeb(t *testing.T) {
 		{"toc", "/.well-known/toc.opml", "", 200, "text/x-opml; charset=utf-8", "<opml/>", "", false},
 		{"bonbon.json", "/.well-known/bonbon.json", "", 200, "", "{}", "", false},
 		{"other well-known", "/.well-known/secret.txt", "", 403, "", "", "", false},
+		{"nested toc", "/docs/.well-known/toc.opml", "", 200, "text/x-opml; charset=utf-8", "<opml id=\"docs\"/>", "", false},
+		{"nested bonbon.json", "/docs/.well-known/bonbon.json", "", 200, "", "{\"cname\": \"docs\"}", "", false},
+		{"nested other well-known", "/docs/.well-known/secret.txt", "", 403, "", "", "", false},
+		{"nested under a dot directory", "/docs/.git/.well-known/toc.opml", "", 403, "", "", "", false},
+		{"nested well-known directory itself", "/docs/.well-known/", bonbon, 403, "", "", "", false},
 		{"dot dir", "/.git/config", "", 403, "", "", "", false},
 		{"dot dir via accept", "/.git/", bonbon, 403, "", "", "", false},
 	}
