@@ -43,7 +43,8 @@ func initWebService(args []string) error {
 	var (
 		err error
 	)
-	fName := "webservice.toml"
+	// webserver.toml is the file start loads from the current directory.
+	fName := "webserver.toml"
 	switch {
 	case len(args) > 1:
 		return wsfn.UsageError(fmt.Errorf("Init expects a single filename ending in .toml or .json"))
@@ -271,11 +272,13 @@ func applyOverride(ws *wsfn.WebService, arg string) error {
 	if err != nil {
 		return wsfn.UsageError(fmt.Errorf("url parse %s, %w", arg, err))
 	}
-	host := u.Host
-	port := ""
-	if strings.Contains(u.Host, ":") {
-		p := strings.SplitN(u.Host, ":", 2)
-		host, port = p[0], p[1]
+	host, port := u.Hostname(), u.Port()
+	// A URL with no port means the port of its scheme.
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
 	}
 	switch u.Scheme {
 	case "http":

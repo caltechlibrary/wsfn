@@ -30,6 +30,7 @@ Thumbs.db
 # Per-machine configuration, test output and secrets: never committed.
 # access.toml and users.toml hold password hashes.
 /webservice.toml
+/webserver.toml
 /access.toml
 /users.toml
 /workflows.toml

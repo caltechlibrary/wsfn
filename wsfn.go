@@ -22,16 +22,15 @@ package wsfn
 import (
 	"crypto/tls"
 	"bytes"
-	"crypto/md5"
 	"crypto/rand"
-	"crypto/sha1"
-	"crypto/sha512"
+	"crypto/subtle"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/ioutil"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -43,8 +42,6 @@ import (
 
 	// 3rd Party packages
 	"github.com/BurntSushi/toml"
-	"golang.org/x/crypto/argon2"
-	"golang.org/x/crypto/pbkdf2"
 )
 
 // IsDotPath checks to see if a path is requested with a dot file (e.g. docs/.git/* or docs/.htaccess)
@@ -75,9 +72,17 @@ func StaticRouter(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		// Check if we have a gzipped JSON file
-		if strings.HasSuffix(r.URL.Path, ".json.gz") || strings.HasSuffix(r.URL.Path, ".js.gz") {
+		// A gzipped JSON or JavaScript file is sent with Content-Encoding: gzip
+		// and the type of the file inside, because the browser undoes the
+		// encoding and has to be told what it then has. Any other .gz file is a
+		// download and is left alone.
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".json.gz"):
 			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Type", "application/json")
+		case strings.HasSuffix(r.URL.Path, ".js.gz"):
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Set("Content-Type", "text/javascript")
 		}
 		// Check to see if we have a *.mjs JavaScript module.
 		if ext := path.Ext(r.URL.Path); ext == ".mjs" {
@@ -259,11 +264,13 @@ func (r *RedirectService) Route(key string) (string, bool) {
 func LoadRedirects(fName string) (map[string]string, error) {
 	src, err := os.ReadFile(fName)
 	if err != nil {
-		return nil, fmt.Errorf("Can't read %s, %s", fName, err)
+		return nil, classifyLoad(err)
 	}
 	r := csv.NewReader(bytes.NewReader(src))
 	// Allow support for comment rows
 	r.Comment = '#'
+	// We count the fields ourselves so the error can name the line.
+	r.FieldsPerRecord = -1
 	// Make a redirect map[string]string
 	rmap := map[string]string{}
 	for {
@@ -272,24 +279,26 @@ func LoadRedirects(fName string) (map[string]string, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("Can't read %s, %s", fName, err)
+			return nil, ConfigError(fmt.Errorf("%s: %w", fName, err))
 		}
-		if len(row) == 2 {
-			// Define direct here.
-			target := ""
-			destination := ""
-			if strings.HasPrefix(row[0], "/") {
-				target = row[0]
-			} else {
-				target = "/" + row[0]
-			}
-			if strings.HasPrefix(row[1], "/") {
-				destination = row[1]
-			} else {
-				destination = "/" + row[1]
-			}
-			rmap[target] = destination
+		if len(row) != 2 {
+			line, _ := r.FieldPos(0)
+			return nil, ConfigError(fmt.Errorf("%s: line %d: expected two fields, a path and where it goes, got %d", fName, line, len(row)))
 		}
+		// Define direct here.
+		target := ""
+		destination := ""
+		if strings.HasPrefix(row[0], "/") {
+			target = row[0]
+		} else {
+			target = "/" + row[0]
+		}
+		if strings.HasPrefix(row[1], "/") {
+			destination = row[1]
+		} else {
+			destination = "/" + row[1]
+		}
+		rmap[target] = destination
 	}
 	return rmap, nil
 }
@@ -315,6 +324,24 @@ func MakeRedirectService(m map[string]string) (*RedirectService, error) {
 // and populates the internal datastructures to handle
 // the redirecting target prefix to the destination prefix.
 func (r *RedirectService) AddRedirectRoute(target, destination string) error {
+	bad := func(format string, a ...interface{}) error {
+		return ConfigError(fmt.Errorf("redirects: "+format, a...))
+	}
+	// Both are paths on this service. The destination goes into a Location
+	// header, so it is ASCII (percent-encode anything else), and it is one
+	// path: "//host/" would send the browser to another site.
+	if !strings.HasPrefix(target, "/") {
+		return bad("target %q must start with /", target)
+	}
+	if !printableASCII(target) {
+		return bad("target %q must be printable ASCII (percent-encode other characters)", target)
+	}
+	if !strings.HasPrefix(destination, "/") || strings.HasPrefix(destination, "//") {
+		return bad("destination %q of %q must be a path on this server, starting with a single /", destination, target)
+	}
+	if !printableASCII(destination) {
+		return bad("destination %q of %q must be printable ASCII (percent-encode other characters)", destination, target)
+	}
 	if r.routes == nil {
 		r.routes = make(map[string]string)
 	}
@@ -326,11 +353,32 @@ func (r *RedirectService) AddRedirectRoute(target, destination string) error {
 	// Make sure prefix has not been defined and don't collide
 	for _, p := range prefixes {
 		if strings.HasPrefix(p, target) || strings.HasPrefix(target, p) {
-			return fmt.Errorf("targets %q and %q collide", target, p)
+			return bad("targets %q and %q collide", target, p)
 		}
 	}
 	r.routes[target] = destination
 	return nil
+}
+
+// redirectService makes the RedirectService a configuration describes: the
+// redirects_csv file, if there is one, and the [redirects] table, which wins
+// when both name the same path. It returns an error of class ExitConfig when
+// a redirect cannot work and ExitNoInput when the file is not there.
+func (w *WebService) redirectService() (*RedirectService, error) {
+	merged := map[string]string{}
+	if w.RedirectsCSV != "" {
+		m, err := LoadRedirects(w.RedirectsCSV)
+		if err != nil {
+			return nil, err
+		}
+		for k, v := range m {
+			merged[k] = v
+		}
+	}
+	for k, v := range w.Redirects {
+		merged[k] = v
+	}
+	return MakeRedirectService(merged)
 }
 
 // RedirectRouter handles redirect requests before passing on to the
@@ -344,8 +392,14 @@ func (r *RedirectService) RedirectRouter(next http.Handler) http.Handler {
 				u, _ := url.Parse(req.URL.String())
 				// Calculate a new path
 				p := strings.TrimPrefix(u.Path, target)
-				// Update our new path.
-				u.Path = path.Join(destination, p)
+				// Update our new path. path.Join cleans, so it drops a
+				// trailing slash: put it back, or /old/ would go to /new and
+				// cost a second redirect to /new/.
+				dest := path.Join(destination, p)
+				if strings.HasSuffix(u.Path, "/") && !strings.HasSuffix(dest, "/") {
+					dest += "/"
+				}
+				u.Path, u.RawPath = dest, ""
 				log.Printf("Redirecting %q to %q", req.URL.String(), u.String())
 				// Send our redirect on its way!
 				http.Redirect(w, req, u.String(), http.StatusMovedPermanently)
@@ -703,6 +757,13 @@ func (a *Access) Validate() error {
 	if !printableASCII(a.AuthName) {
 		return ConfigError(fmt.Errorf("access: auth_name %q must be printable ASCII, because it is sent in an HTTP header", a.AuthName))
 	}
+	switch a.Encryption {
+	case "", EncryptionArgon2id, EncryptionPBKDF2:
+	case "md5", "sha512":
+		return ConfigError(fmt.Errorf("access: encryption %q is no longer supported, because it does not protect passwords: use argon2id (the default) or pbkdf2, and set each password again with webaccess update", a.Encryption))
+	default:
+		return ConfigError(fmt.Errorf("access: unknown encryption %q: use argon2id (the default) or pbkdf2", a.Encryption))
+	}
 	return nil
 }
 
@@ -782,30 +843,15 @@ func (a *Access) UpdateAccess(username string, password string) bool {
 	if err != nil {
 		return false
 	}
-	switch a.Encryption {
-	case "argon2id":
-		secret.Key = argon2.IDKey([]byte(password), secret.Salt, 1, 64*1024, 4, 32)
-		a.Map[username] = secret
-		return true
-	case "pbkdf2":
-		secret.Key = pbkdf2.Key([]byte(password), secret.Salt, 4097, 32, sha1.New)
-		a.Map[username] = secret
-		return true
-	case "md5":
-		h := md5.New()
-		io.WriteString(h, password)
-		secret.Key = h.Sum(nil)
-		a.Map[username] = secret
-		return true
-	case "sha512":
-		h := sha512.New()
-		secret.Key = h.Sum([]byte(password))
-		a.Map[username] = secret
-		return true
+	key, ok := hashPassword(a.Encryption, password, secret.Salt)
+	if !ok {
+		// An encryption this version does not support (md5 and sha512 are
+		// retired): nothing is stored.
+		return false
 	}
-	// NOTE: We don't know the encryption scheme
-	// so we fail to authenticate.
-	return false
+	secret.Key = key
+	a.Map[username] = secret
+	return true
 }
 
 // RemoveAccess takes an *Access and username and
@@ -826,49 +872,43 @@ func (a *Access) RemoveAccess(username string) bool {
 //
 // https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html
 //
-// md5 and sha512 are included for historic reasons
-// They are NOT considered secure anymore as they are breakable
-// with brute force using today's CPU/GPUs.
+// Only argon2id and pbkdf2 are supported. md5 and sha512 were offered by
+// earlier versions; neither protected a password (see hashPassword), so a user
+// of either never logs in.
 func (a *Access) Login(username string, password string) bool {
-	var (
-		u      *Secrets
-		secret *Secrets
-	)
-
-	// Make sure we know about the user, others we can't validate
-	if val, ok := a.Map[username]; ok {
-		u = val
-	} else {
+	// Make sure we know about the user, others we can't validate. For a user
+	// we do not know, hash the password anyway so the answer takes about as
+	// long as it does for one we do.
+	u, ok := a.Map[username]
+	if !ok || u == nil {
+		hashPassword(a.Encryption, password, make([]byte, 32))
 		return false
 	}
-	secret = new(Secrets)
-	switch a.Encryption {
-	case "argon2id":
-		secret.Key = argon2.IDKey([]byte(password), u.Salt, 1, 64*1024, 4, 32)
-	case "pbkdf2":
-		secret.Key = pbkdf2.Key([]byte(password), u.Salt, 4097, 32, sha1.New)
-	case "md5":
-		h := md5.New()
-		io.WriteString(h, password)
-		secret.Key = h.Sum(nil)
-	case "sha512":
-		h := sha512.New()
-		secret.Key = h.Sum([]byte(password))
-	default:
-		// NOTE: We don't know the encryption scheme
-		// so we fail to authenticate.
+	key, supported := hashPassword(a.Encryption, password, u.Salt)
+	if !supported {
 		return false
 	}
-	if bytes.Compare(secret.Key, u.Key) == 0 {
-		return true
-	}
-	return false
+	return subtle.ConstantTimeCompare(key, u.Key) == 1
 }
 
-// Checks to see if we have a defined route.
+// isAccessRoute returns true if a request path is protected. With no routes
+// listed everything is. The path is cleaned first, because the file server
+// cleans it after this check and /public/../private/x is /private/x. A route
+// matches a whole directory name: /private covers /private and /private/x and
+// not /privatefoo.
 func (a *Access) isAccessRoute(p string) bool {
+	if len(a.Routes) == 0 {
+		return true
+	}
+	cleaned := path.Clean("/" + p)
+	if cleaned != "/" {
+		cleaned += "/"
+	}
 	for _, route := range a.Routes {
-		if strings.HasPrefix(p, route) {
+		if !strings.HasSuffix(route, "/") {
+			route += "/"
+		}
+		if strings.HasPrefix(cleaned, route) {
 			return true
 		}
 	}
@@ -1303,16 +1343,64 @@ func (s *Service) String() string {
 	return strings.Join(r, "")
 }
 
-// Hostname returns a host+port from a *Service
+// Hostname returns the host and port a *Service listens on, as the address
+// net/http wants. A host that is not set is localhost, so a service that gives
+// only a port listens on this machine and not on every interface (write
+// 0.0.0.0 to listen on every interface); a port that is not set is 8000 for
+// http and 8443 for https.
+//
+// @returns {string} host:port, with an IPv6 address in brackets
+// @example
+//
+//	(&Service{Scheme: "https"}).Hostname() // "localhost:8443"
 func (s *Service) Hostname() string {
-	r := []string{}
-	if s.Host != "" {
-		r = append(r, s.Host)
+	host := strings.TrimSuffix(strings.TrimPrefix(s.Host, "["), "]")
+	if host == "" {
+		host = "localhost"
+	}
+	port := s.Port
+	if port == "" {
+		port = "8000"
+		if strings.EqualFold(s.Scheme, "https") {
+			port = "8443"
+		}
+	}
+	return net.JoinHostPort(host, port)
+}
+
+// Validate checks a *Service can listen: the scheme is http or https, the host
+// is a name or an address with no space, slash or control character, and the
+// port is a number from 0 (any free port) to 65535. A service that cannot is a
+// configuration error (exit 78), found when the configuration loads. A nil
+// *Service is valid.
+//
+// @returns {error} nil, or an error of class ExitConfig
+// @example
+//
+//	if err := ws.Http.Validate(); err != nil {
+//		log.Fatal(err)
+//	}
+func (s *Service) Validate() error {
+	if s == nil {
+		return nil
+	}
+	bad := func(format string, a ...interface{}) error {
+		return ConfigError(fmt.Errorf("service: "+format, a...))
+	}
+	switch strings.ToLower(s.Scheme) {
+	case "", "http", "https":
+	default:
+		return bad("scheme %q must be http or https", s.Scheme)
+	}
+	if !printableASCII(s.Host) || strings.ContainsAny(s.Host, " /\\?#@") {
+		return bad("host %q is not a host name or address", s.Host)
 	}
 	if s.Port != "" {
-		r = append(r, ":", s.Port)
+		if n, err := strconv.Atoi(s.Port); err != nil || n < 0 || n > 65535 || strings.TrimSpace(s.Port) != s.Port {
+			return bad("port %q must be a number from 0 to 65535", s.Port)
+		}
 	}
-	return strings.Join(r, "")
+	return nil
 }
 
 // LoadWebService loads a configuration file of *WebService
@@ -1338,6 +1426,17 @@ func LoadWebService(setup string) (*WebService, error) {
 	}
 	if err := ws.Access.Validate(); err != nil {
 		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
+	if _, err := ws.redirectService(); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
+	if err := validateContentTypes(ws.ContentTypes); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
+	for _, s := range []*Service{ws.Http, ws.Https} {
+		if err := s.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", setup, err)
+		}
 	}
 	// If AccessFile set is set overwrite .Access ...
 	if ws.AccessFile != "" {
@@ -1523,6 +1622,18 @@ func (w *WebService) Run() error {
 	if err = w.Access.Validate(); err != nil {
 		return err
 	}
+	redirects, err := w.redirectService()
+	if err != nil {
+		return err
+	}
+	if err = validateContentTypes(w.ContentTypes); err != nil {
+		return err
+	}
+	for _, s := range []*Service{w.Http, w.Https} {
+		if err = s.Validate(); err != nil {
+			return err
+		}
+	}
 	if w.Http != nil {
 		log.Printf("Listening for %s", w.Http.String())
 	}
@@ -1548,7 +1659,7 @@ func (w *WebService) Run() error {
 
 	//FIXME: Figure out a better way to stack up handlers...
 	mux := http.NewServeMux()
-	mux.Handle("/", StaticMethodRouter(http.FileServer(fs)))
+	mux.Handle("/", ContentTypeRouter(w.ContentTypes, StaticMethodRouter(http.FileServer(fs))))
 
 	// Build the middleware chain
 	// Order: RequestLogger -> AccessHandler -> ReverseProxyRouter -> StaticRouter -> mux
@@ -1562,6 +1673,12 @@ func (w *WebService) Run() error {
 		handler = w.ReverseProxy.ReverseProxyRouter(handler)
 	}
 	
+	// Add the redirects, behind authentication (a protected path stays
+	// protected) and in front of the proxy and the files.
+	if redirects.HasRedirectRoutes() {
+		handler = redirects.RedirectRouter(handler)
+	}
+
 	// Add AccessHandler for authentication
 	handler = AccessHandler(handler, w.Access)
 

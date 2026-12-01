@@ -152,3 +152,44 @@ func TestApplyOverride(t *testing.T) {
 		t.Errorf("expected an unsupported scheme to be 2, got %d (%v)", wsfn.ExitCode(err), err)
 	}
 }
+
+// TestApplyOverrideDefaultPorts checks a URL with no port means the port of
+// its scheme, as a URL does: http://localhost is port 80 and https://host is
+// 443. It used to leave the port empty, which could not listen.
+func TestApplyOverrideDefaultPorts(t *testing.T) {
+	ws := &wsfn.WebService{}
+	if err := applyOverride(ws, "http://localhost"); err != nil || ws.Http.Port != "80" {
+		t.Errorf("expected port 80 for http://localhost, got %+v (%v)", ws.Http, err)
+	}
+	if err := applyOverride(ws, "https://example.org"); err != nil || ws.Https.Port != "443" {
+		t.Errorf("expected port 443 for https://example.org, got %+v (%v)", ws.Https, err)
+	}
+	if err := applyOverride(ws, "http://localhost:8080"); err != nil || ws.Http.Port != "8080" {
+		t.Errorf("expected an explicit port to be kept, got %+v (%v)", ws.Http, err)
+	}
+}
+
+// TestInitDefaultName checks init with no file name writes webserver.toml,
+// which is the file start loads from the current directory. It wrote
+// webservice.toml, which start never looked for.
+func TestInitDefaultName(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if code, _, eout := runWebserver("init"); code != 0 {
+		t.Fatalf("expected init to succeed, got %d (%s)", code, eout)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "webserver.toml")); err != nil {
+		t.Errorf("expected init to write webserver.toml: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "webservice.toml")); err == nil {
+		t.Errorf("expected init not to write webservice.toml any more")
+	}
+	if code, _, _ := runWebserver("init"); code != 73 {
+		t.Errorf("expected a second init to be 73, got %d", code)
+	}
+	// And what it wrote loads, with the defaults the help describes.
+	ws, err := wsfn.LoadWebService(filepath.Join(dir, "webserver.toml"))
+	if err != nil || ws.Http == nil || ws.Http.Hostname() != "localhost:8000" {
+		t.Errorf("expected the file init writes to load and listen on localhost:8000, got %+v (%v)", ws, err)
+	}
+}
