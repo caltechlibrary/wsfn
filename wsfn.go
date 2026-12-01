@@ -1111,16 +1111,10 @@ htdocs = "htdocs"
 #access_file = "access.toml"
 
 #
-# Use redirects in a separate file (e.g. JSON, TOML, CSV).
-# Uncomment to use.
+# Redirects in a CSV file, one "path,destination" row each. Both are paths
+# on this server. See "webserver help redirects". Uncomment to use.
 #
-#redirects_file = "redirects.csv"
-
-#
-# Managing content types in a separate file (e.g. JSON, TOML, CSV)
-# Uncomment to use.
-#
-#content_types_file = "content-types.csv"
+#redirects_csv = "redirects.csv"
 
 # Setting up standard http support
 [http]
@@ -1151,24 +1145,25 @@ port = "8000"
 #max_age = 600
 
 #
-# Managing file extensions to mime types in the
-# file.
+# File extensions and the content types they are sent with. The extension
+# may be written with or without its dot. See "webserver help content_types".
 #
 # Uncomment to use.
 #[content_types]
 #".json" = "application/json"
-#".toml" = "text/plain+x-toml"
+#".toml" = "text/plain; charset=utf-8"
 
 #
-# Managing redirects in this file.
+# Redirects (301): a path on this server and where it goes, also a path on
+# this server. See "webserver help redirects".
 #
 # Uncomment to use.
 #[redirects]
-#"http://localhost:8000/" = "https://localhost:8443/"
 #"/bad-path/" = "/good-path/"
 
 #
-# Managin reverse-proxy in this file.
+# Reverse proxy: a path and the service it is forwarded to.
+# See "webserver help reverse_proxy".
 #
 # Uncomment to use.
 #[reverse_proxy]

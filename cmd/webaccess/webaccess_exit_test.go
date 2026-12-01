@@ -76,7 +76,7 @@ func TestWebaccessExitCodes(t *testing.T) {
 	}{
 		// the standard options and help
 		{"-help", func() []string { return []string{"-help"} }, "", nil, 0},
-		{"-help TOPIC", func() []string { return []string{"-help", "users"} }, "", nil, 0},
+		{"-help TOPIC", func() []string { return []string{"-help", "passwords"} }, "", nil, 0},
 		{"-version", func() []string { return []string{"-version"} }, "", nil, 0},
 		{"-license", func() []string { return []string{"-license"} }, "", nil, 0},
 		{"help", func() []string { return []string{"help"} }, "", nil, 0},

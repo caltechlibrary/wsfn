@@ -51,15 +51,21 @@ build: $(PROGRAMS)
 
 # Building a program also writes its manual page (the program's own -help
 # output) into docs/, which is where the documentation site is built from.
-# The programs do not list their help topics ("-help topics"), so unlike
-# some sibling repositories no page per topic is written; see TODO.md. man is
-# a sub-make so that it sees the pages written here: MAN_PAGES is read when
-# the Makefile is read.
+# It also writes one page per help topic, docs/NAME-TOPIC.1.md, from
+# "NAME -help topics" and "NAME -help TOPIC". The old topic pages are removed
+# first, so a renamed or removed topic does not leave a page behind; a program
+# that cannot list its topics stops the build. man is a sub-make so that it
+# sees the pages written here: MAN_PAGES is read when the Makefile is read.
 $(PROGRAMS): $(PACKAGE)
 	@mkdir -p bin
 	go build -o "bin/$@$(EXT)" ./cmd/$@
 	@mkdir -p docs
 	@./bin/$@$(EXT) -help >docs/$@.1.md
+	@TOPICS=$$(./bin/$@$(EXT) -help topics) || exit 1; \
+	rm -f docs/$@-*.1.md; \
+	for TOPIC in $$(echo "$$TOPICS" | grep -v '^#' | awk '{print $$1}'); do \
+		./bin/$@$(EXT) -help $$TOPIC >docs/$@-$$TOPIC.1.md || exit 1; \
+	done
 
 # man renders each docs/NAME.1.md into man/man1/NAME.1.
 man: $(MAN_PAGES)
@@ -180,8 +186,7 @@ installer.ps1: .FORCE
 
 # dist builds one zip per platform in PLATFORMS, starting from an empty dist/.
 # The zips carry the programs, their manual pages, README.md, INSTALL.md and
-# the install notes; the help topics are inside the programs (webserver help
-# TOPIC), so the website's topic pages are not shipped.
+# the install notes; docs/ includes the per-topic pages.
 dist: build .FORCE
 	@rm -fR dist
 	@mkdir -p dist

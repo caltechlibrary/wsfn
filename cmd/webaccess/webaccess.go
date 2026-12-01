@@ -201,35 +201,23 @@ func manageRoutes(w io.Writer, args []string) error {
 	}
 }
 
-// showHelpTopic displays help for a specific topic or the main help. It
-// writes nothing and returns false for a topic it does not know.
-func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) bool {
-	var helpText string
-
-	switch topic {
-	case "", "help":
-		helpText = wsfn.WebaccessMainHelp
-	case "access-control", "access":
-		helpText = wsfn.WebaccessAccessControlTopicHelp
-	case "users":
-		helpText = wsfn.WebaccessUsersTopicHelp
-	case "encryption":
-		helpText = wsfn.WebaccessEncryptionTopicHelp
-	case "config", "configuration":
-		helpText = wsfn.WebaccessConfigTopicHelp
-	default:
-		return false
+// printHelp answers the help options and the help verb. With no words it prints
+// the manual. With words it is wsfn.RunHelp: "topics" lists the help topics and a
+// topic's name prints that topic; an unknown topic or a surplus word is a usage
+// error (exit 2).
+//
+// @param w {io.Writer} where the manual, the index or the topic is written
+// @param stderr {io.Writer} where a message is written
+// @param words {[]string} the words after -help or after the help verb
+// @param appName {string} the program's name
+// @returns {int} the exit code
+func printHelp(w, stderr io.Writer, words []string, appName, version, releaseDate, releaseHash string) int {
+	manual := wsfn.FmtHelp(wsfn.WebaccessMainHelp, appName, version, releaseDate, releaseHash)
+	if len(words) > 0 {
+		return wsfn.RunHelp(appName, manual, wsfn.WebaccessHelpSections, words, w, stderr)
 	}
-
-	fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(helpText, appName, version, releaseDate, releaseHash))
-	return true
-}
-
-// unknownHelpTopic writes the unknown-topic message, followed by the main
-// help, to w.
-func unknownHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) {
-	fmt.Fprintf(w, "Unknown help topic: %s\n\n", topic)
-	fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(wsfn.WebaccessMainHelp, appName, version, releaseDate, releaseHash))
+	fmt.Fprintf(w, "%s\n", manual)
+	return int(wsfn.ExitOK)
 }
 
 // fail writes err to stderr and returns its exit code (workspace DR-0014).
@@ -258,18 +246,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	releaseHash := wsfn.ReleaseHash
 	rest := args[1:]
 
-	// Handle -help TOPIC before flag parsing, which only knows -help.
-	for i := 0; i < len(rest)-1; i++ {
-		if rest[i] == "-help" && len(rest[i+1]) > 0 && rest[i+1][0] != '-' {
-			topic := rest[i+1]
-			if !showHelpTopic(stdout, topic, appName, version, releaseDate, releaseHash) {
-				unknownHelpTopic(stderr, topic, appName, version, releaseDate, releaseHash)
-				return int(wsfn.ExitUsage)
-			}
-			return int(wsfn.ExitOK)
-		}
-	}
-
 	// Standard Options
 	var (
 		showHelp, showLicense, showVersion, quiet bool
@@ -284,17 +260,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flagSet.StringVar(&outputFName, "o", "", "write output to filename")
 	if err := flagSet.Parse(rest); err != nil {
 		if err == flag.ErrHelp {
-			showHelpTopic(stdout, "", appName, version, releaseDate, releaseHash)
-			return int(wsfn.ExitOK)
+			return printHelp(stdout, stderr, nil, appName, version, releaseDate, releaseHash)
 		}
 		return int(wsfn.ExitUsage)
 	}
 	args = flagSet.Args()
 
-	// Process flags and update the environment as needed.
+	// Process flags and update the environment as needed. -help alone prints
+	// the manual; -help topics lists the help topics and -help TOPIC prints one.
 	if showHelp {
-		showHelpTopic(stdout, "", appName, version, releaseDate, releaseHash)
-		return int(wsfn.ExitOK)
+		return printHelp(stdout, stderr, args, appName, version, releaseDate, releaseHash)
 	}
 	if showLicense {
 		fmt.Fprint(stdout, wsfn.LicenseText)
@@ -342,13 +317,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch verb {
 	case "help":
-		topic := ""
-		if len(args) > 1 {
-			topic = args[1]
-		}
-		if !showHelpTopic(out, topic, appName, version, releaseDate, releaseHash) {
-			unknownHelpTopic(stderr, topic, appName, version, releaseDate, releaseHash)
-			return int(wsfn.ExitUsage)
+		if code := printHelp(out, stderr, args[1:], appName, version, releaseDate, releaseHash); code != 0 {
+			return code
 		}
 	case "init":
 		err = initAccess(fName)

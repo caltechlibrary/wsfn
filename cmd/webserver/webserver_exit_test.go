@@ -52,7 +52,7 @@ func TestWebserverExitCodes(t *testing.T) {
 	}{
 		// the standard options and help
 		{"-help", []string{"-help"}, 0},
-		{"-help TOPIC", []string{"-help", "tls"}, 0},
+		{"-help TOPIC", []string{"-help", "tls_and_certbot"}, 0},
 		{"-version", []string{"-version"}, 0},
 		{"-license", []string{"-license"}, 0},
 		{"help", []string{"help"}, 0},

@@ -22,19 +22,23 @@ webserver serves a directory of files over HTTP or HTTPS using Go's standard
 HTTP library (HTTP/2 over HTTPS). It also
 
 - refuses to serve dot files such as .git and .htaccess
-- serves Markdown pages to Markdown Web browsers (help topic markdown-web)
-- applies a CORS policy (cors)
-- protects routes with Basic authentication (auth)
-- serves HTTPS (tls)
-- forwards routes to other services (reverse-proxy)
+- serves Markdown pages to Markdown Web browsers
+- applies a CORS policy
+- protects paths with Basic authentication
+- serves HTTPS and picks up a renewed Let's Encrypt (certbot) certificate
+- redirects paths, sets content types and forwards paths to other services
 
-It is configured with a TOML or JSON file (config-file). With no
-configuration it serves the current directory at http://localhost:8000.
+It is configured with a TOML or JSON file. With no configuration it serves the
+current directory at http://localhost:8000.
+
+This manual is divided into topics. "webserver -help topics" lists them and
+"webserver -help TOPIC" prints one: each verb is a topic, and so is each
+section from CONFIGURATION FILE on.
 
 # OPTIONS
 
 -help [TOPIC]
-: display help (this message) or help for TOPIC
+: display this manual, or one topic of it; -help topics lists the topics
 
 -license
 : display license
@@ -43,12 +47,12 @@ configuration it serves the current directory at http://localhost:8000.
 : display version
 
 -o FILE
-: write output to FILE
+: write the output of the help verb to FILE
 
 # VERBS
 
 help [TOPIC]
-: display help (this message) or help for TOPIC
+: display this manual, or help for TOPIC; help topics lists the topics
 
 init CONFIG_FILE
 : creates a configuration file. Give it a name ending in .toml or .json.
@@ -59,23 +63,25 @@ start [CONFIG_FILE] [DOCROOT] [URL]
 : starts the web server. An argument ending in .toml or .json is a
   configuration file, one containing :// is a URL (http or https), and
   anything else is the document root. With no arguments it serves the
-  current directory at http://localhost:8000.
+  current directory at http://localhost:8000. A URL with no port means the
+  port of its scheme, 80 or 443.
 
 htdocs CONFIG_FILE DOCROOT
-: sets the document root in configuration
+: sets the document root in the configuration file
 
 url CONFIG_FILE URL
-: sets the URL to listen on
+: sets the URL to listen on in the configuration file: an http URL sets
+  [http] and an https URL sets [https]
 
 cert_pem CONFIG_FILE PATH
-: sets TLS certificate file path
+: sets the TLS certificate file path in the configuration file
 
 key_pem CONFIG_FILE PATH
-: sets TLS key file path
+: sets the TLS key file path in the configuration file
 
 access CONFIG_FILE FILE
 : sets the access control file, written by the webaccess command (see the
-  auth topic)
+  AUTHENTICATION topic)
 
 # EXAMPLES
 
@@ -113,6 +119,640 @@ webserver url webserver.toml http://localhost:8080
 webserver start
 ~~~
 
+# CONFIGURATION FILE
+
+webserver is configured with a TOML or JSON file. start loads webserver.toml
+or webserver.json from the current directory when it finds one, or the file
+named on the command line. init writes a commented template of every setting.
+
+~~~toml
+htdocs = "./public"
+
+[http]
+host = "localhost"
+port = "8000"
+
+[cors]
+origins = [ "https://app.example.org" ]
+
+[redirects]
+"/old/" = "/new/"
+
+[content_types]
+".wasm" = "application/wasm"
+
+[reverse_proxy]
+"/api/" = "http://localhost:9000/"
+~~~
+
+## Settings
+
+htdocs
+: the document root, a directory. A relative path is relative to the current
+  directory. The default is the current directory.
+
+access_file
+: the access control file; see the AUTHENTICATION topic
+
+redirects_csv
+: a CSV file of redirects; see the REDIRECTS topic
+
+[http] and [https]
+: the addresses to listen on; see the HTTP AND HTTPS and TLS AND CERTBOT topics
+
+[cors]
+: which origins may read what is served; see the CORS topic
+
+[redirects]
+: paths to redirect; see the REDIRECTS topic
+
+[content_types]
+: the content type for a file extension; see the CONTENT TYPES topic
+
+[reverse_proxy]
+: paths forwarded to other services; see the REVERSE PROXY topic
+
+## Mistakes
+
+A setting that cannot work is refused when the file is loaded: exit 78, with a
+message that names the file and the setting. A name webserver does not know is
+ignored without a word, so a misspelt setting does nothing; compare it with
+the template that init writes.
+
+# HTTP AND HTTPS
+
+A service is the address webserver listens on. Both can be set, and then both
+run.
+
+~~~toml
+[http]
+host = "localhost"
+port = "8000"
+
+[https]
+host = "localhost"
+port = "8443"
+cert_pem = "fullchain.pem"
+key_pem = "privkey.pem"
+~~~
+
+## Defaults
+
+A host that is not set is localhost and a port that is not set is 8000 for
+[http] and 8443 for [https]. A service that gives only a port therefore listens
+on this machine only. To listen on every interface, write the address:
+
+~~~toml
+[http]
+host = "0.0.0.0"
+port = "80"
+~~~
+
+An IPv6 address is written as it is, "::1", with or without brackets. A port is
+a number from 0 (any free port) to 65535. A host with a space or a slash, a
+port that is not a number and any scheme but http or https are refused when
+the file loads (exit 78). A port below 1024 may need privileges on your system.
+
+## On the command line
+
+An http or https URL on the command line, or set with the url verb, changes the
+service of that scheme. A URL with no port means the port of its scheme (80,
+443), as a URL does.
+
+~~~
+webserver start http://localhost:8080
+webserver url webserver.toml https://example.org
+~~~
+
+There is no automatic redirect from http to https.
+
+# STATIC WEBSITE
+
+webserver serves the files under the document root. This is Go's file server,
+so a request is answered as it would be there.
+
+## Directories
+
+A request for a directory is answered with the index.html in it if there is
+one: /sub/ sends /sub/index.html. A directory requested without its trailing
+slash (/sub) is redirected to the one with it (/sub/) with a 301. A directory
+with no index.html is listed, dot files left out. A Markdown Web browser asking
+for a directory is sent index.md instead if there is one.
+
+## Dot files
+
+Nothing under a path with a dot-prefixed part is served: .git/, .htaccess,
+.env. The answer is 403, whoever asks, and this cannot be turned off. Three
+kinds of file are the exception, because other software looks for them:
+
+- toc.opml and bonbon.json in a .well-known directory (see MARKDOWN WEB)
+- the token files of an ACME challenge, directly in /.well-known/acme-challenge/
+  (see TLS AND CERTBOT)
+
+## Methods
+
+GET and HEAD serve files and OPTIONS is answered with 204. Any other method is
+405, with an Allow header.
+
+## Conditional and range requests
+
+Files are served by Go's http.FileServer, which answers If-Modified-Since with
+304 and a Range request with 206, or 416 when the range cannot be met.
+
+## Content types
+
+The type of a file comes from its extension; see CONTENT TYPES to change it.
+.js and .mjs are text/javascript and .wasm is application/wasm. Files ending
+in .json.gz and .js.gz are sent with Content-Encoding: gzip and the type of
+the file inside (application/json, text/javascript), because the browser undoes
+the encoding and has to be told what it then has. Any other .gz file is a
+download and is left alone.
+
+# MARKDOWN WEB
+
+The Markdown Web treats Markdown files as pages, the way the HTML web treats
+HTML. BonBon is a browser for it. A Markdown Web browser asks for a page with
+Accept: text/markdown, text/x-opml, and expects text/markdown back. webserver
+serves the files you give it; it does not render, search or change a page, and
+no configuration is needed.
+
+## Content types
+
+.md and .markdown
+: text/markdown; charset=utf-8
+
+.opml
+: text/x-opml; charset=utf-8
+
+## One address, two formats
+
+When a request has text/markdown in its Accept header (and a quality value
+above zero) and the address is one of these, the Markdown file is sent if it
+exists:
+
+/docs/
+: /docs/index.md
+
+/about.html
+: /about.md
+
+/about
+: /about.md
+
+The answer carries Content-Location naming the file that was sent, for
+example /docs/index.md, and Vary: Accept. Content-Location is percent-encoded,
+because a header is ASCII: a file named café.md is reported as /caf%C3%A9.md.
+Any other client gets what it always got, HTML at the same address. If there
+is no Markdown file, the HTML is sent; a client is never refused for asking
+for Markdown.
+
+## Well-known files
+
+toc.opml
+: an OPML table of contents; a browser uses it to find the previous and next
+  pages
+
+bonbon.json
+: settings for the site, such as the address of its search
+
+They are served from /.well-known/ and from the .well-known directory of any
+folder that has its own, for example /scripting/.well-known/toc.opml. Nothing
+else in a .well-known directory is served (except the ACME challenge files),
+and nothing under any other dot directory is, even if it has a .well-known
+inside it. Write both files by hand.
+
+## Browsers on another origin
+
+A Markdown Web client that runs in a browser tab (not the BonBon application)
+reads your pages from another origin, so your CORS policy applies. A script on
+another origin cannot read Content-Location unless the server exposes it, and
+webserver always does, to every origin the policy allows.
+
+## Example
+
+~~~bash
+mkdir -p htdocs/.well-known
+echo '# Hello' > htdocs/index.md
+echo '<h1>Hello</h1>' > htdocs/index.html
+webserver start htdocs
+
+curl -si -H 'Accept: text/markdown' http://localhost:8000/
+curl -si http://localhost:8000/
+~~~
+
+The first request returns index.md as text/markdown with
+Content-Location: /index.md. The second returns index.html.
+
+## Not provided
+
+Site search (urlSearch in bonbon.json), live update over a websocket
+(urlUpdateSocket), writing toc.opml from your files, reading front matter and
+stripping HTML. The site's author or the browser does those.
+
+# CORS
+
+Cross-Origin Resource Sharing (CORS) lets a web page from one origin read
+responses from another. The browser enforces it; the server says what it
+allows. An origin is a scheme, a host and a port, for example
+https://apps.library.caltech.edu.
+
+The [cors] section says which origins may read what webserver serves, and
+which methods and headers they may use. The policy is applied to everything
+webserver serves, including reverse proxied responses and 401 answers, and a
+preflight request is answered before a login is asked for.
+
+~~~toml
+[cors]
+origins = [
+    "https://app.example.org",
+    "https://*.caltech.edu",
+    "http://localhost:3000",
+]
+methods = [ "GET", "POST", "OPTIONS" ]
+headers = [ "Authorization", "Content-Type" ]
+exposed_headers = [ "X-Request-ID" ]
+allow_credentials = false
+max_age = 600
+~~~
+
+## Settings
+
+origins
+: the origins that are allowed (see Origins below). One or more.
+
+origin
+: one allowed origin. It is one more entry of origins, kept for older
+  configuration files.
+
+methods
+: the methods a preflight answer allows. The default is GET, HEAD and OPTIONS.
+  The old name, options, still works when methods is not set.
+
+headers
+: the request headers a preflight answer allows. The default is Accept,
+  Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token and
+  Authorization. A "*" does not cover Authorization; it has to be named.
+
+exposed_headers
+: response headers a script may read in addition to the few it always can
+  (Cache-Control, Content-Language, Content-Length, Content-Type, Expires,
+  Last-Modified and Pragma). Content-Location is always exposed as well,
+  without being listed, because a Markdown Web client needs it to know which
+  file a folder address stands for.
+
+allow_credentials
+: true sends Access-Control-Allow-Credentials: true to an allowed origin, so
+  cookies and HTTP authentication may be used. See Credentials below.
+
+max_age
+: how many seconds a browser may keep a preflight answer. Zero leaves the
+  browser's own default, 5 seconds. Browsers cap what you ask for (Firefox at
+  24 hours, Chromium at 2 hours).
+
+## Origins
+
+The standard's Access-Control-Allow-Origin header holds a single origin, or
+"*". It cannot list several origins and it has no wildcard host. So webserver
+checks the Origin header of each request against your list and answers with
+that one origin, adding Vary: Origin so a cache keeps the answers apart.
+
+An entry in origins is one of
+
+"https://app.example.org"
+: one origin. The scheme, host and port must all match. A port is part of the
+  match: "http://localhost:3000" does not allow "http://localhost:3001", and
+  an entry without a port allows only the scheme's default port.
+
+"https://*.caltech.edu"
+: every host in the domain, one label deep or more: apps.library.caltech.edu
+  and library.caltech.edu match. caltech.edu itself does not (list it too if
+  you want it), and neither do evilcaltech.edu and caltech.edu.evil.com. The *
+  must be the whole leftmost label and needs a scheme. The domain must have at
+  least two labels, so "https://*.edu" is refused.
+
+"*"
+: any origin. It cannot be combined with other entries or with credentials.
+
+An origin of "null" is never allowed: every sandboxed page and local file has
+it, so allowing it allows anyone.
+
+An origin is ASCII. Write an internationalised host in its punycode form
+(xn--caf-dma.example, not café.example): a browser sends it that way and a
+header is ASCII. Other forms are refused when the configuration is loaded.
+
+## Default behavior
+
+With no [cors] section any origin may read (Access-Control-Allow-Origin: *)
+and a preflight allows GET, HEAD and OPTIONS. A [cors] section with no origin
+is an error; write origins = [ "*" ] if you mean any origin.
+
+An origin that is not allowed gets none of the CORS headers. The request is
+still answered; the browser is what refuses it.
+
+## Preflight requests
+
+A browser asks before a request that is not simple (a method other than GET,
+HEAD or POST, or a header it does not send by itself, such as Authorization)
+with an OPTIONS request carrying Origin and Access-Control-Request-Method.
+webserver answers it with 204, the allowed methods, headers and maximum age,
+and does not pass it on. Every header the page will send has to be in headers.
+
+## Credentials
+
+With allow_credentials = true the standard does not allow "*" for the origin,
+the methods, the headers or the exposed headers. Name them. webserver refuses
+to start with a policy that breaks this, and says which setting.
+
+## Reverse proxy
+
+The policy is applied by webserver, in front of the proxied service. Set
+CORS up in one place: if the service behind also sends CORS headers, both
+apply.
+
+## Testing
+
+~~~bash
+curl -si http://localhost:8000/ -H "Origin: https://apps.library.caltech.edu"
+
+curl -si -X OPTIONS http://localhost:8000/api/data \
+  -H "Origin: https://apps.library.caltech.edu" \
+  -H "Access-Control-Request-Method: POST" \
+  -H "Access-Control-Request-Headers: authorization"
+~~~
+
+## Troubleshooting
+
+No Access-Control-Allow-Origin in the answer:
+- the Origin you sent is not in origins; check the scheme and the port
+- there is no Origin header in the request (a browser always sends one)
+
+A preflight fails in the browser:
+- the method is not in methods, or a header the page sends is not in headers
+- Authorization has to be named in headers; "*" does not cover it
+
+A script cannot read a header:
+- add it to exposed_headers
+
+# AUTHENTICATION
+
+Paths can be protected with HTTP Basic authentication. The users and the paths
+are in an access file, which the webaccess command writes, and the
+configuration names it:
+
+~~~toml
+access_file = "access.toml"
+~~~
+
+or, from the command line:
+
+~~~
+webserver access webserver.toml access.toml
+~~~
+
+## Which paths
+
+The access file's routes say which paths need a login. With no routes every
+path is protected. A route covers a whole directory name: /private covers
+/private and /private/x and not /privatefoo. The request path is cleaned
+before it is compared, so /public/../private/x is /private/x and is protected.
+
+## The login
+
+The browser shows the realm, auth_name in the access file, in its login box.
+The realm goes in an HTTP header, so it must be printable ASCII; anything else,
+such as an accented letter, is a configuration error (exit 78) when the file is
+loaded. A quote or backslash in it is escaped. A request without a valid login
+is answered 401 with a WWW-Authenticate header, and the answer is never cached.
+
+## Passwords
+
+The access file holds a hash for each user, never the password. How it is made,
+and what to do when the settings change, are in the PASSWORDS topic of
+webaccess(1). An access file written by an earlier version, or one that names
+md5 or sha512, does not load: set each password again with webaccess update.
+
+## Use HTTPS
+
+Basic authentication sends the password with every request, only encoded, so
+protect paths on an https service.
+
+~~~toml
+access_file = "access.toml"
+
+[https]
+cert_pem = "/etc/ssl/site/fullchain.pem"
+key_pem = "/etc/ssl/site/privkey.pem"
+~~~
+
+Restrict the access file's permissions (webaccess writes it mode 0600).
+
+## Order
+
+CORS comes first, so a preflight, which carries no credentials, is answered
+before a login is asked for. Redirects, the reverse proxy and the files come
+after the login, so what is protected stays protected.
+
+## Testing
+
+~~~bash
+curl -I http://localhost:8000/admin/
+curl -I -u username:password http://localhost:8000/admin/
+~~~
+
+# TLS AND CERTBOT
+
+HTTPS needs a certificate and its private key, each in a PEM file.
+
+~~~toml
+[https]
+host = "example.org"
+port = "443"
+cert_pem = "/etc/ssl/site/fullchain.pem"
+key_pem = "/etc/ssl/site/privkey.pem"
+~~~
+
+The pair is checked when webserver starts: a file that is missing is exit 66,
+and files that are not a certificate and its key are exit 78. The certificate
+is presented through a loader that checks both files at each handshake and
+loads them again when either has changed (its modification time or size). A
+renewed certificate is therefore served without a restart. A renewal caught
+half way (the new certificate written and its key not yet, or a file cut short)
+leaves the certificate in use as it is; the files that could not be loaded are
+logged once, and loading is tried again when they change again.
+
+## A certificate for development
+
+~~~bash
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+  -days 30 -subj "/CN=localhost" \
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+  -keyout key.pem -out cert.pem
+~~~
+
+A browser will not trust it until you tell it to.
+
+## Let's Encrypt and certbot
+
+certbot keeps the current certificate in /etc/letsencrypt/live/NAME/ as
+fullchain.pem and privkey.pem. They are links into /etc/letsencrypt/archive/:
+a renewal writes new files there and repoints the links, and webserver
+follows the links. Point the service at the live files:
+
+~~~toml
+[https]
+host = "example.org"
+port = "443"
+cert_pem = "/etc/letsencrypt/live/example.org/fullchain.pem"
+key_pem = "/etc/letsencrypt/live/example.org/privkey.pem"
+~~~
+
+### Reading the files
+
+The directories under /etc/letsencrypt are readable only by root on most
+systems, so a server that does not run as root cannot read them. Either run
+webserver with permission to read them, or copy the files to a directory the
+service's user can read each time certbot renews, with a deploy hook (check
+certbot's documentation for where hooks go on your system):
+
+~~~bash
+#!/bin/sh
+# certbot sets RENEWED_LINEAGE to the live directory of the renewed certificate
+install -o webserver -m 600 "$RENEWED_LINEAGE/privkey.pem"   /etc/webserver/privkey.pem
+install -o webserver -m 600 "$RENEWED_LINEAGE/fullchain.pem" /etc/webserver/fullchain.pem
+~~~
+
+and name /etc/webserver/ in cert_pem and key_pem. webserver picks the new
+pair up when it is complete; it does not need to be restarted.
+
+### Getting a certificate with webserver running
+
+certbot --webroot puts a token file in /.well-known/acme-challenge/ under the
+document root, and Let's Encrypt fetches it over http on port 80. webserver
+serves it: a file directly in /.well-known/acme-challenge/ at the top of the
+site, named with letters, digits, - and _ only. Nothing else in .well-known is
+served, and the directory is not listed. The service has to answer on port 80
+for the validation.
+
+~~~bash
+certbot certonly --webroot -w /www/htdocs -d example.org
+~~~
+
+certbot's own documentation says how to test a renewal without making one.
+
+## Not provided
+
+webserver does not get certificates itself, and does not redirect http to
+https.
+
+# REDIRECTS
+
+Redirects send a path to another path on the same server with a 301 (moved
+permanently). They are in the configuration, in a CSV file, or both.
+
+~~~toml
+redirects_csv = "redirects.csv"
+
+[redirects]
+"/old/" = "/new/"
+"/a.html" = "/b.html"
+~~~
+
+## The CSV file
+
+One redirect on each line, the path and where it goes, separated by a comma.
+A line starting with # is a comment. A path without its leading slash gets
+one. A line that is not exactly two fields is an error that names the file and
+the line.
+
+~~~csv
+# old path, new path
+/old/,/new/
+a.html,b.html
+~~~
+
+## How a path is matched
+
+A redirect matches the start of the path: /old/ covers /old/page, and
+/old/page?x=1 goes to /new/page?x=1, with the query kept. A trailing slash is
+kept: /old/ goes to /new/. A path that is in both the CSV file and the table
+takes the table's destination. Redirects are applied after the login and in
+front of the reverse proxy and the files.
+
+## Rules
+
+Both paths start with a single slash, are printable ASCII (percent-encode
+anything else) and are on this server: a destination of //host/ or
+https://example.org/ is refused, so a redirect cannot send a browser to another
+site. Two paths may not overlap (/a/ and /a/b/). A redirect that cannot work is
+exit 78 when the configuration loads; a CSV file that is not there is exit 66.
+
+# CONTENT TYPES
+
+The type a file is sent with comes from its extension. [content_types] sets it
+for the extensions you name, and wins over the built-in ones.
+
+~~~toml
+[content_types]
+".wasm" = "application/wasm"
+"toml" = "text/plain; charset=utf-8"
+".tar.gz" = "application/gzip"
+~~~
+
+## Rules
+
+The extension is matched without regard to case and may be written with or
+without its dot (XML, xml and .xml are one; naming one extension twice is an
+error). When more than one matches, the longest wins, so .tar.gz beats .gz. The
+type is type/subtype, with parameters if you want them (text/plain;
+charset=utf-8), and ASCII, because it goes in an HTTP header. A type that
+cannot be sent is exit 78 when the configuration loads.
+
+# REVERSE PROXY
+
+A reverse proxy forwards requests whose path starts with a prefix to another
+service, which lets a static website have a dynamic API behind it.
+
+~~~toml
+htdocs = "./public"
+
+[http]
+port = "8000"
+
+[reverse_proxy]
+"/api/" = "http://localhost:9000/"
+"/auth/" = "https://auth.example.org/"
+~~~
+
+With this, / is served from ./public, /api/users goes to
+http://localhost:9000/users, and /auth/ goes to the second service.
+
+## The path
+
+The prefix is removed before the request is forwarded: /api/users is /users at
+the backend. The query is kept, and every method is forwarded. The path is
+forwarded as the client sent it, so an encoded slash stays encoded:
+/api/one%2Ftwo reaches the backend as /one%2Ftwo, one path segment, which is
+what a backend whose keys contain a slash needs.
+
+## Rules
+
+A prefix may not be empty, should end in a slash, and may not overlap another
+(/api/ and /api/users/). A target must be an http or https URL. A route that
+cannot work is exit 78 when the configuration loads.
+
+## When the backend cannot answer
+
+A backend that cannot be reached is 503, one that times out is 504, and one
+that answers with something that is not HTTP is 502. Any other status the
+backend sends, 404 and 500 included, is passed through unchanged. A browser
+that asks for JSON gets {"error": {...}} (see HTTP STATUS).
+
+## CORS and authentication
+
+Your CORS policy and your authentication apply in front of the proxied
+service. If the service also sends CORS headers, both apply, so configure CORS
+in one place.
+
 # EXIT STATUS
 
 The exit codes are the workspace's (sysexits based) command line tool codes.
@@ -126,8 +766,8 @@ A script can tell what went wrong from the number alone.
   of parameters, or a URL that does not parse or is not http or https
 
 66
-: no input: a configuration file, certificate, key or access file you named
-  does not exist, or the document root is missing or is not a directory
+: no input: a configuration, certificate, key, access or redirects file you
+  named does not exist, or the document root is missing or is not a directory
 
 69
 : unavailable: the address could not be listened on for a reason other than
@@ -150,7 +790,9 @@ A script can tell what went wrong from the number alone.
 : no permission: the operating system refused access to a file
 
 78
-: configuration: a configuration file is present but wrong, https is set
+: configuration: a configuration file is present but wrong, or names a CORS
+  policy, redirect, content type, host, port or realm that cannot work, or an
+  access file in the old format or with a retired encryption; https is set
   without both cert_pem and key_pem, or the certificate and key are not a
   valid pair
 
@@ -178,7 +820,7 @@ convention for web services).
 403
 : a dot path such as .git/ or .htaccess. This is refused whoever asks;
   toc.opml and bonbon.json in a .well-known directory (the site's, or any
-  folder's own) are the only exceptions.
+  folder's own) and the ACME challenge files are the only exceptions.
 
 404
 : no such file
@@ -200,20 +842,4 @@ asks for JSON (an Accept header naming application/json and not text/html)
 gets {"error": {"status": 403, "outcome": "forbidden", "message":
 "Forbidden"}} with the same status. A 404 from the file server is always
 plain text.
-
-# TOPICS
-
-Available help topics:
-
-config-file        Configuration file format and options
-reverse-proxy      Forward requests to backend services
-static-website     Serving static websites
-static-with-api    Example: Static site with dynamic API backend
-tls                HTTPS/TLS configuration
-auth               Authentication setup
-cors               Cross-Origin Resource Sharing
-redirects          URL redirection rules
-markdown-web       Serving Markdown pages to Markdown Web browsers
-
-Use 'webserver help TOPIC' or 'webserver -help TOPIC' for more information.
 
