@@ -7,7 +7,7 @@
 - [ ] Release version for the next release is v0.1.1 (author, 2026-12-01); the upgrade note above is still needed.
 - [x] `Content-Location` is exposed to every allowed origin by default (wsfn/DR-0004), because a cross-origin page cannot see it otherwise (Chrome 157, Firefox 161, Safari 27.2). Mention it in the upgrade note: every CORS response now carries `Access-Control-Expose-Headers`. Still to check: Safari after this change, the BonBon app and the in-browser demo.
 - [x] `browsercheck_test.go` is kept and run by `make test-browser` (Chrome and Firefox headless; `BROWSERS=chrome,firefox,safari` adds Safari, which opens a visible tab). It is excluded from `make test` by its build tag. Mention it in the contributor notes when the docs are reviewed.
-- [ ] `datasetd` does not use `wsfn` (checked 2026-12-01: not in `dataset`'s `go.mod` or its history, nor in any other repository here). It has its own copy of an older `staticRouter` and sends only `Access-Control-Allow-Origin: *` on `.js` and `.ts` files, so its JSON API has no CORS at all. Whether `datasetd` should adopt `wsfn`'s router and policy is a `dataset` decision, not made.
+- [ ] Embedding in other Go programs and server-side WASM handlers: see "After v0.1.1" below. **None of it is for v0.1.1** (author, 2026-12-01).
 - [ ] CORS: what Chrome ships for Local Network Access in late 2026 and what `webserver` on `localhost` should do about it; whether a reverse-proxied backend's own CORS headers should be removed when a policy is set; compare with the 2014 W3C text (design/cors_notes.md).
 - [ ] Phase 5 of the conformance work, not done: move the site to `docs/` with a `docs.yml` calling `caltechlibrary/workflows` (as `cold` does), delete `static.yml`, `website.mak`, `website.ps1`, `page.tmpl`, the two Lua filters, `css/`, `assets/` and the ~20 committed `.html` files (workspace DR-0010). Until then a site built by `website.mak` does not show the two manual pages, which now live in `docs/`.
 - [ ] `webserver.3.md` is a hand-written library overview with no version line, so it stays at the root; decide whether it becomes a docs page or goes.
@@ -17,6 +17,28 @@
 - [ ] `ioutil` is deprecated throughout `wsfn.go` and `cmd/webserver`; `golang.org/x/crypto/ssh/terminal` is deprecated for `golang.org/x/term` (already in `go.sum`). Do them in their own commit, per the no-incidental-reformat rule.
 
 + [ ] `.mjs` files need to be served as "text/javascript" per https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules
+
+## After v0.1.1: embedding in other Go programs, and extensibility
+
+Decided 2026-12-01 (author): not for v0.1.1. The findings, with the evidence and the
+open questions, are in the project notes:
+`agents/projects/wsfn/notes/20261201-embedding-and-extensibility.md`.
+
+Came from asking how much `wsfn` would need to support for `datasetd` to adopt it.
+`datasetd` does **not** use `wsfn` today (not in `dataset`'s `go.mod` or its history,
+nor in any other repository in the workspace). It has its own `WebService()` of about
+twelve lines and a forked copy of an older `staticRouter` that sends
+`Access-Control-Allow-Origin: *` only on `.js` and `.ts` files, so its JSON API has no
+CORS at all. Four gaps, in order of importance:
+
+- [ ] **Mount application handlers.** `Run()` builds a fixed chain, so an embedding program's own routes (`datasetd`'s `/api/`) have nowhere to go. Add a prefix-to-handler map mounted inside the chain, with tests.
+- [ ] **A "no static content" option.** `Run()` serves the **working directory** when `DocRoot` is empty. A program that embeds the package and serves no static files would publish its working directory. This is the exposure to avoid.
+- [ ] **Per-route CORS, and a way to turn it off.** The default (no `[cors]` section) is `*` for everything `wsfn` serves; on an unauthenticated API that lets any web page read responses from a browser that can reach the server. Recommended: each mounted handler carries its own optional policy, defaulting to none, and the service policy applies only to what `wsfn` serves itself. Alternative: path exclusions on the one policy. Undecided.
+- [ ] **Apply `ContentTypes`.** The `[content_types]` field loads and is never used, the same class of bug the `[cors]` section had. `datasetd` needs `.ts`, `.js` and a `Referrer-Policy` header. This is an existing bug whatever happens with `datasetd`.
+- [ ] `yaml:` tags on `CORSPolicy`, so a program with YAML settings (`datasetd` uses `gopkg.in/yaml.v3`) can embed a `cors:` section.
+- [ ] A way to reach the `*http.Server`, or a `Shutdown(ctx)`, for a graceful stop. Optional; `datasetd` does not stop its listener gracefully today either.
+- [ ] Whether `datasetd` adopts `wsfn`'s router and policy is a `dataset` decision: it needs a decision record there before any change. Things that would change for its users: log line format, a 405 for a `POST` to a static path, Markdown negotiation on `htdocs`. No CORS on the API must stay the default.
+- [ ] **Server-side WASM modules as handlers** (author's idea, 2026-12-01). Lets `wsfn`'s own server be extensible without recompiling and be more than a demonstration and a static file server, and lets an embedding program add handlers by configuration. It builds on the three gaps above: a WASM handler is one more `http.Handler` mounted at a prefix, with its own CORS policy and limits, so do those first for native handlers. Write a design brief and a decision record first. Settle: the handler interface (our own small request-in, response-out contract versus the WASI HTTP direction; BonBon's closed-box page handlers are a useful model: no files, no network, a time limit); the runtime, which is a third-party dependency (needs discussion; the standard library compiles to WASM but cannot run it) and should live in its own package or module so static-only programs do not carry it; per-request instance or a pool; memory and time limits and what a trap becomes under workspace DR-0020 (500 or 502); what a handler may read; hot reload; how modules are named in the configuration. Nothing about runtimes or WASI was checked yet.
 
 ## Questions
 
