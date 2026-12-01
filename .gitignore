@@ -1,43 +1,42 @@
-# Compiled Object files, Static and Dynamic libs (Shared Objects)
-*.o
-*.a
-*.so
+# Operating system and editor droppings
+.DS_Store
+._*
+Thumbs.db
+*~
+*.swp
+*.bak
 
-# Folders
-_obj
-_test
-
-# Architecture specific extensions/prefixes
-*.[568vq]
-[568vq].out
-
-*.cgo1.go
-*.cgo2.c
-_cgo_defun.c
-_cgo_gotypes.go
-_cgo_export.*
-
-_testmain.go
-
+# Go build and test artifacts
 *.exe
 *.test
 *.prof
 
-# project specific excludes
-testout/*
-*~
-*.swp
-*.tmp
-.DS_Store
-bin/*
-dist/*
-test.json
-test.toml
-webservice.toml
-access.toml
-workflows.toml
-users.toml
-htdocs/*
-nav.*
-*.bak
-*-save
+# Build products, rebuilt by make; never committed
+/bin/
+/dist/
+/man/
+/testout/
+*.zip
+*.tar.gz
+*.tgz
+/release_notes.tmp
+/_codemeta.json
+# go build -o of a program from its own directory, or from the root
+/webserver
+/webaccess
+/cmd/*/webserver
+/cmd/*/webaccess
+
+# Per-machine configuration, test output and secrets: never committed.
+# access.toml and users.toml hold password hashes.
+/webservice.toml
+/access.toml
+/users.toml
+/workflows.toml
+/test.json
+/test.toml
+/htdocs/
+
+# NOTE: whole file types (*.html, *.md, *.toml, *.json) are deliberately not
+# ignored, nor are anchored-less names like nav.*: the old file ignored them
+# at any depth and hid tracked files from `git status`.

@@ -38,18 +38,6 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Flag options
-var (
-	// Standard options
-	showHelp    bool
-	showVersion bool
-	showLicense bool
-	outputFName string
-	generateMarkdown bool
-	generateManPage  bool
-	quiet            bool
-)
-
 // initWebService creates an initialization file.
 func initWebService(args []string) error {
 	var (
@@ -58,12 +46,12 @@ func initWebService(args []string) error {
 	fName := "webservice.toml"
 	switch {
 	case len(args) > 1:
-		return fmt.Errorf("Init expects a single filename ending in .toml or .json")
+		return wsfn.UsageError(fmt.Errorf("Init expects a single filename ending in .toml or .json"))
 	case len(args) == 1:
 		fName = args[0]
 	}
 	if _, err = os.Stat(fName); os.IsNotExist(err) == false {
-		return fmt.Errorf("%q already exists", fName)
+		return wsfn.CantCreateError(fmt.Errorf("%q already exists", fName))
 	}
 	src := wsfn.DefaultInit()
 	if strings.HasSuffix(fName, ".json") {
@@ -76,7 +64,13 @@ func initWebService(args []string) error {
 			return err
 		}
 	}
-	return ioutil.WriteFile(fName, src, 0660)
+	if err = ioutil.WriteFile(fName, src, 0660); err != nil {
+		if os.IsPermission(err) {
+			return wsfn.NoPermissionError(err)
+		}
+		return wsfn.CantCreateError(err)
+	}
+	return nil
 }
 
 // setDocRootWebService sets the document root in an initialization file.
@@ -86,7 +80,7 @@ func setDocRootWebService(args []string) error {
 	case len(args) == 2:
 		fName, docRoot = args[0], args[1]
 	default:
-		return fmt.Errorf("expecting web service filename and a single document root")
+		return wsfn.UsageError(fmt.Errorf("expecting web service filename and a single document root"))
 	}
 	ws, err := wsfn.LoadWebService(fName)
 	if err != nil {
@@ -103,10 +97,10 @@ func setAccessFile(args []string) error {
 	case len(args) == 2:
 		fName, accessFile = args[0], args[1]
 	default:
-		return fmt.Errorf("expecting web service filename and a single access filename")
+		return wsfn.UsageError(fmt.Errorf("expecting web service filename and a single access filename"))
 	}
 	if _, err := os.Stat(accessFile); os.IsNotExist(err) {
-		return fmt.Errorf("%q, %s", accessFile, err)
+		return fmt.Errorf("%q, %w", accessFile, err)
 	}
 	ws, err := wsfn.LoadWebService(fName)
 	if err != nil {
@@ -129,11 +123,11 @@ func setURL(args []string) error {
 	case len(args) == 2:
 		fName, uri = args[0], args[1]
 	default:
-		return fmt.Errorf("expecting web service filename and a single document root")
+		return wsfn.UsageError(fmt.Errorf("expecting web service filename and a single URL"))
 	}
 	u, err := url.Parse(uri)
 	if err != nil {
-		return err
+		return wsfn.UsageError(err)
 	}
 	ws, err := wsfn.LoadWebService(fName)
 	if err != nil {
@@ -151,7 +145,7 @@ func setURL(args []string) error {
 		}
 		service = ws.Http
 	default:
-		return fmt.Errorf("%s is an unsupported scheme", u.Scheme)
+		return wsfn.UsageError(fmt.Errorf("%s is an unsupported scheme", u.Scheme))
 	}
 	service.Scheme = u.Scheme
 	if strings.Contains(u.Host, ":") {
@@ -182,10 +176,10 @@ func setCertPEM(args []string) error {
 	case len(args) == 2:
 		fName, certPEM = args[0], args[1]
 	default:
-		return fmt.Errorf("expecting web service filename and a path to cert.pem")
+		return wsfn.UsageError(fmt.Errorf("expecting web service filename and a path to cert.pem"))
 	}
 	if _, err := os.Stat(certPEM); os.IsNotExist(err) {
-		return fmt.Errorf("%q does not exist", certPEM)
+		return fmt.Errorf("%q does not exist: %w", certPEM, err)
 	}
 	ws, err := wsfn.LoadWebService(fName)
 	if err != nil {
@@ -205,10 +199,10 @@ func setKeyPEM(args []string) error {
 	case len(args) == 2:
 		fName, keyPEM = args[0], args[1]
 	default:
-		return fmt.Errorf("expecting web service filename and a path to key.pem")
+		return wsfn.UsageError(fmt.Errorf("expecting web service filename and a path to key.pem"))
 	}
 	if _, err := os.Stat(keyPEM); os.IsNotExist(err) {
-		return fmt.Errorf("%q does not exist", keyPEM)
+		return fmt.Errorf("%q does not exist: %w", keyPEM, err)
 	}
 	ws, err := wsfn.LoadWebService(fName)
 	if err != nil {
@@ -237,8 +231,7 @@ func startService(args []string) error {
 	if cfg != "" {
 		ws, err = wsfn.LoadWebService(cfg)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "%q, %s\n", cfg, err)
-			os.Exit(1)
+			return fmt.Errorf("%q, %w", cfg, err)
 		}
 	} else {
 		ws = wsfn.DefaultWebService()
@@ -249,49 +242,67 @@ func startService(args []string) error {
 		case strings.HasSuffix(arg, ".toml") || strings.HasSuffix(arg, ".json"):
 			ws, err = wsfn.LoadWebService(arg)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "%q failed, %s\n", arg, err)
-				os.Exit(1)
+				return fmt.Errorf("%q failed, %w", arg, err)
 			}
 		case strings.Contains(arg, "://"):
-			u, err := url.Parse(arg)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "url parse %s, %s\n", arg, err)
-				os.Exit(1)
-			}
-			host := u.Host
-			port := ""
-			if strings.Contains(u.Host, ":") {
-				p := strings.SplitN(u.Host, ":", 2)
-				host, port = p[0], p[1]
-			}
-			switch u.Scheme {
-			case "http":
-				ws.Http.Scheme = u.Scheme
-				ws.Http.Host = host
-				ws.Http.Port = port
-			case "https":
-				ws.Https.Scheme = u.Scheme
-				ws.Https.Host = host
-				ws.Https.Port = port
-			default:
-				fmt.Fprintf(os.Stderr, "Unsupported scheme %q", u.String())
-				os.Exit(1)
+			if err = applyOverride(ws, arg); err != nil {
+				return err
 			}
 		default:
 			ws.DocRoot = arg
 		}
 	}
 	// Now we should be ready to run the web server
-	if err = ws.Run(); err != nil {
-		return err
+	return ws.Run()
+}
+
+// applyOverride applies a URL given on the command line to the http or https
+// service it names, creating the service if the configuration did not define
+// it.
+//
+// @param ws {*wsfn.WebService} the service to change
+// @param arg {string} a URL such as http://localhost:8080
+// @returns {error} a usage error (exit 2) if the URL does not parse or its scheme is not http or https
+// @example
+//
+//	err := applyOverride(ws, "http://localhost:8080")
+func applyOverride(ws *wsfn.WebService, arg string) error {
+	u, err := url.Parse(arg)
+	if err != nil {
+		return wsfn.UsageError(fmt.Errorf("url parse %s, %w", arg, err))
+	}
+	host := u.Host
+	port := ""
+	if strings.Contains(u.Host, ":") {
+		p := strings.SplitN(u.Host, ":", 2)
+		host, port = p[0], p[1]
+	}
+	switch u.Scheme {
+	case "http":
+		if ws.Http == nil {
+			ws.Http = new(wsfn.Service)
+		}
+		ws.Http.Scheme = u.Scheme
+		ws.Http.Host = host
+		ws.Http.Port = port
+	case "https":
+		if ws.Https == nil {
+			ws.Https = new(wsfn.Service)
+		}
+		ws.Https.Scheme = u.Scheme
+		ws.Https.Host = host
+		ws.Https.Port = port
+	default:
+		return wsfn.UsageError(fmt.Errorf("Unsupported scheme %q", u.String()))
 	}
 	return nil
 }
 
-// showHelpTopic displays help for a specific topic or the main help
-func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) {
+// showHelpTopic displays help for a specific topic or the main help. It
+// writes nothing and returns false for a topic it does not know.
+func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) bool {
 	var helpText string
-	
+
 	switch topic {
 	case "", "help":
 		helpText = wsfn.WebserverMainHelp
@@ -312,141 +323,146 @@ func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHas
 	case "redirects":
 		helpText = wsfn.WebserverRedirectsTopicHelp
 	default:
-		// Unknown topic - show main help with error message
-		fmt.Fprintf(w, "Unknown help topic: %s\n\n", topic)
-		fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(wsfn.WebserverMainHelp, appName, version, releaseDate, releaseHash))
-		return
+		return false
 	}
-	
+
 	fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(helpText, appName, version, releaseDate, releaseHash))
+	return true
 }
 
-func main() {
-	appName := path.Base(os.Args[0])
+// unknownHelpTopic writes the unknown-topic message, followed by the main
+// help, to w.
+func unknownHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) {
+	fmt.Fprintf(w, "Unknown help topic: %s\n\n", topic)
+	fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(wsfn.WebserverMainHelp, appName, version, releaseDate, releaseHash))
+}
+
+
+// fail writes err to stderr and returns its exit code (workspace DR-0014).
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "%s\n", err)
+	return wsfn.ExitCode(err)
+}
+
+// run is webserver without the process around it: it takes the command line
+// (args[0] is the program name) and the three standard streams, and returns
+// the exit code, so every failure path can be tested.
+//
+// @param args {[]string} the program name followed by its arguments
+// @param stdin {io.Reader} standard input (not used)
+// @param stdout {io.Writer} standard output
+// @param stderr {io.Writer} standard error
+// @returns {int} the exit code, one of the DR-0014 codes the manual lists under EXIT STATUS
+// @example
+//
+//	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	appName := path.Base(args[0])
 	// NOTE: The following are set when version.go is generated
 	version := wsfn.Version
 	releaseDate := wsfn.ReleaseDate
 	releaseHash := wsfn.ReleaseHash
+	rest := args[1:]
 
-	// Handle -help TOPIC before flag parsing
-	// We need to check os.Args directly to support -help topic syntax
+	// Handle -help TOPIC before flag parsing, which only knows -help.
 	helpTopic := ""
-	if len(os.Args) > 1 {
-		for i := 1; i < len(os.Args); i++ {
-			if os.Args[i] == "-help" && i+1 < len(os.Args) {
-				// Check if next arg is not a flag (doesn't start with -)
-				if len(os.Args[i+1]) > 0 && os.Args[i+1][0] != '-' {
-					helpTopic = os.Args[i+1]
-					// Display help for topic and exit immediately
-					showHelpTopic(os.Stdout, helpTopic, appName, version, releaseDate, releaseHash)
-					os.Exit(0)
-				} else {
-					// Just -help, remove it so flag doesn't see it
-					newArgs := make([]string, 0, len(os.Args)-1)
-					newArgs = append(newArgs, os.Args[:i]...)
-					newArgs = append(newArgs, os.Args[i+1:]...)
-					os.Args = newArgs
-					break
-				}
+	for i := 0; i < len(rest)-1; i++ {
+		if rest[i] == "-help" && len(rest[i+1]) > 0 && rest[i+1][0] != '-' {
+			helpTopic = rest[i+1]
+			if !showHelpTopic(stdout, helpTopic, appName, version, releaseDate, releaseHash) {
+				unknownHelpTopic(stderr, helpTopic, appName, version, releaseDate, releaseHash)
+				return int(wsfn.ExitUsage)
 			}
+			return int(wsfn.ExitOK)
 		}
 	}
 
 	// Standard Options
-	flag.BoolVar(&showHelp, "help", false, "display help")
-	flag.BoolVar(&showLicense, "license", false, "display license")
-	flag.BoolVar(&showVersion, "version", false, "display version")
-	flag.BoolVar(&quiet, "quiet", false, "suppress error messages")
-	flag.StringVar(&outputFName, "o", "", "write output to filename")
+	var (
+		showHelp, showLicense, showVersion, quiet bool
+		outputFName                               string
+	)
+	flagSet := flag.NewFlagSet(appName, flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
+	flagSet.BoolVar(&showHelp, "help", false, "display help")
+	flagSet.BoolVar(&showLicense, "license", false, "display license")
+	flagSet.BoolVar(&showVersion, "version", false, "display version")
+	flagSet.BoolVar(&quiet, "quiet", false, "suppress error messages")
+	flagSet.StringVar(&outputFName, "o", "", "write output to filename")
+	if err := flagSet.Parse(rest); err != nil {
+		if err == flag.ErrHelp {
+			showHelpTopic(stdout, "", appName, version, releaseDate, releaseHash)
+			return int(wsfn.ExitOK)
+		}
+		return int(wsfn.ExitUsage)
+	}
+	args = flagSet.Args()
 
-	flag.Parse()
-	args := flag.Args()
-
-	// Setup IO
-	var err error
-
-	out := os.Stdout
-	eout := os.Stderr
-
-	
 	// Process flags and update the environment as needed.
 	if showHelp {
-		showHelpTopic(out, helpTopic, appName, version, releaseDate, releaseHash)
-		os.Exit(0)
+		showHelpTopic(stdout, "", appName, version, releaseDate, releaseHash)
+		return int(wsfn.ExitOK)
 	}
 	if showLicense {
-		fmt.Fprint(out, wsfn.LicenseText)
-		os.Exit(0)
+		fmt.Fprint(stdout, wsfn.LicenseText)
+		return int(wsfn.ExitOK)
 	}
 	if showVersion {
-		fmt.Fprintf(out, "%s %s %s\n", appName, version, releaseHash)
-		os.Exit(0)
+		fmt.Fprintf(stdout, "%s %s %s\n", appName, version, releaseHash)
+		return int(wsfn.ExitOK)
 	}
 
+	out := stdout
 	if outputFName != "" && outputFName != "-" {
-		out, err = os.Create(outputFName)
+		f, err := os.Create(outputFName)
 		if err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
+			if os.IsPermission(err) {
+				return fail(stderr, wsfn.NoPermissionError(err))
+			}
+			return fail(stderr, wsfn.CantCreateError(err))
 		}
-		defer out.Close()
+		defer f.Close()
+		out = f
 	}
 
 	if len(args) == 0 {
-		fmt.Fprintf(eout, "Missing an action (e.g. start, init)\n")
-		os.Exit(1)
+		return fail(stderr, wsfn.UsageError(fmt.Errorf("Missing an action (e.g. start, init)")))
 	}
 	verb, args := args[0], args[1:]
+	var err error
 	switch verb {
 	case "help":
+		topic := ""
 		if len(args) > 0 {
-			showHelpTopic(out, args[0], appName, version, releaseDate, releaseHash)
-		} else {
-			showHelpTopic(out, "", appName, version, releaseDate, releaseHash)
+			topic = args[0]
 		}
-		os.Exit(0)
+		if !showHelpTopic(out, topic, appName, version, releaseDate, releaseHash) {
+			unknownHelpTopic(stderr, topic, appName, version, releaseDate, releaseHash)
+			return int(wsfn.ExitUsage)
+		}
 	case "init":
-		if err := initWebService(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		err = initWebService(args)
 	case "htdocs":
-		if err := setDocRootWebService(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		err = setDocRootWebService(args)
 	case "url":
-		if err := setURL(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		err = setURL(args)
 	case "cert_pem":
-		if err := setCertPEM(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		err = setCertPEM(args)
 	case "key_pem":
-		if err := setKeyPEM(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
+		err = setKeyPEM(args)
 	case "access":
-		if err := setAccessFile(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
+		err = setAccessFile(args)
 	case "start":
-		if err := startService(args); err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
+		err = startService(args)
 	default:
-		fmt.Fprintf(eout, "Unknown action %q\n", verb)
-		os.Exit(1)
+		err = wsfn.UsageError(fmt.Errorf("Unknown action %q", verb))
 	}
+	if err != nil {
+		return fail(stderr, err)
+	}
+	return int(wsfn.ExitOK)
+}
+
+func main() {
+	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
 }

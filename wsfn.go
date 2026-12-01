@@ -20,6 +20,7 @@
 package wsfn
 
 import (
+	"crypto/tls"
 	"bytes"
 	"crypto/md5"
 	"crypto/rand"
@@ -67,15 +68,16 @@ func StaticRouter(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Headers",
 				"Accept, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization")
 		}
-		// Stop here if its Preflighted OPTIONS request
-		if r.Method == "OPTIONS" {
+		// If given a dot file path, send forbidden, whatever the method
+		if IsDotPath(r.URL.Path) == true && IsWellKnownFile(r.URL.Path) == false {
+			sendError(w, r, http.StatusForbidden, "Forbidden")
+			ResponseLogger(r, 403, fmt.Errorf("Forbidden, requested a dot path"))
 			return
 		}
-
-		// If given a dot file path, send forbidden
-		if IsDotPath(r.URL.Path) == true && IsWellKnownFile(r.URL.Path) == false {
-			http.Error(w, "Forbidden", 403)
-			ResponseLogger(r, 403, fmt.Errorf("Forbidden, requested a dot path"))
+		// Stop here if its Preflighted OPTIONS request
+		if r.Method == "OPTIONS" {
+			w.Header().Set("Allow", staticMethods)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		// Check if we have a gzipped JSON file
@@ -408,9 +410,11 @@ func (rps *ReverseProxyService) AddReverseProxyRoute(prefix, targetURL string) e
 	}
 	
 	// Create the reverse proxy target
+	proxy := httputil.NewSingleHostReverseProxy(parsedURL)
+	proxy.ErrorHandler = proxyError
 	target := &ReverseProxyTarget{
 		TargetURL: parsedURL,
-		Proxy:     httputil.NewSingleHostReverseProxy(parsedURL),
+		Proxy:     proxy,
 	}
 	
 	// Store the route with the original prefix
@@ -585,8 +589,9 @@ func (cors *CORSPolicy) Handler(next http.Handler) http.Handler {
 		if cors.AllowCredentials == true {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 		}
-		// Bailout if we ahve an OPTIONS preflight request
+		// Bailout if we have an OPTIONS preflight request
 		if r.Method == "OPTIONS" {
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -632,7 +637,7 @@ type Secrets struct {
 	// If not you just gave away your system a cracker.
 	Salt []byte `json:"salt,omitempty" toml:"salt,omitempty"`
 	// Key holds the salted hash ...
-	Key []byte `json:"key, omitempty" toml:"key,omitempty"`
+	Key []byte `json:"key,omitempty" toml:"key,omitempty"`
 }
 
 // LoadAccess loads a TOML or JSON access file.
@@ -643,7 +648,7 @@ func LoadAccess(fName string) (*Access, error) {
 	case strings.HasSuffix(fName, ".json"):
 		return loadAccessJSON(fName)
 	default:
-		return nil, fmt.Errorf("%q, unsupported format", fName)
+		return nil, UsageError(fmt.Errorf("%q, unsupported format", fName))
 	}
 }
 
@@ -653,10 +658,10 @@ func loadAccessTOML(accessTOML string) (*Access, error) {
 	auth := new(Access)
 	src, err := ioutil.ReadFile(accessTOML)
 	if err != nil {
-		return nil, err
+		return nil, classifyLoad(err)
 	}
 	if _, err := toml.Decode(string(src), &auth); err != nil {
-		return nil, err
+		return nil, classifyLoad(fmt.Errorf("%s: %w", accessTOML, err))
 	}
 	return auth, nil
 }
@@ -667,10 +672,10 @@ func loadAccessJSON(accessJSON string) (*Access, error) {
 	auth := new(Access)
 	src, err := ioutil.ReadFile(accessJSON)
 	if err != nil {
-		return nil, err
+		return nil, classifyLoad(err)
 	}
 	if err := json.Unmarshal(src, &auth); err != nil {
-		return nil, err
+		return nil, classifyLoad(fmt.Errorf("%s: %w", accessJSON, err))
 	}
 	return auth, nil
 }
@@ -683,7 +688,7 @@ func (a *Access) DumpAccess(fName string) error {
 	case strings.HasSuffix(fName, ".json"):
 		return a.dumpAccessJSON(fName)
 	default:
-		return fmt.Errorf("%q, unsupported format", fName)
+		return UsageError(fmt.Errorf("%q, unsupported format", fName))
 	}
 }
 
@@ -694,7 +699,7 @@ func (a *Access) dumpAccessTOML(accessTOML string) error {
 	if err := tomlEncoder.Encode(a); err != nil {
 		return err
 	}
-	return ioutil.WriteFile(accessTOML, buf.Bytes(), 0600)
+	return classifyWrite(ioutil.WriteFile(accessTOML, buf.Bytes(), 0600))
 }
 
 // dumpAccessJSON writes an access.toml file.
@@ -703,7 +708,7 @@ func (a *Access) dumpAccessJSON(accessJSON string) error {
 	if err != nil {
 		return err
 	}
-	return ioutil.WriteFile(accessJSON, src, 0600)
+	return classifyWrite(ioutil.WriteFile(accessJSON, src, 0600))
 }
 
 // UpdateAccess uses an *Access and username, password
@@ -846,11 +851,13 @@ func (a *Access) Handler(next http.Handler) http.Handler {
 			// Check to see if we've previously authenticated.
 			username, password, ok := req.BasicAuth()
 			if ok == false {
-				http.Error(res, "Unauthorized", http.StatusUnauthorized)
+				res.Header().Set("Cache-Control", "no-store")
+				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
 			if a.Login(username, password) == false {
-				http.Error(res, "Unauthorized", http.StatusUnauthorized)
+				res.Header().Set("Cache-Control", "no-store")
+				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
 		}
@@ -874,11 +881,13 @@ func AccessHandler(next http.Handler, a *Access) http.Handler {
 			// Check to see if we've previously authenticated.
 			username, password, ok := req.BasicAuth()
 			if ok == false {
-				http.Error(res, "Unauthorized", http.StatusUnauthorized)
+				res.Header().Set("Cache-Control", "no-store")
+				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
 			if a.Login(username, password) == false {
-				http.Error(res, "Unauthorized", http.StatusUnauthorized)
+				res.Header().Set("Cache-Control", "no-store")
+				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
 				return
 			}
 		}
@@ -1009,7 +1018,7 @@ func jsonResponse(w http.ResponseWriter, r *http.Request, data interface{}) {
 	src, err := json.MarshalIndent(data, "", "    ")
 	if err != nil {
 		log.Printf("json marshal error, %s %s", r.URL.Path, err)
-		http.Error(w, "Internal Server error", http.StatusInternalServerError)
+		sendError(w, r, http.StatusInternalServerError, "Internal Server Error")
 		return
 	}
 	w.Header().Add("Content-Type", "application/json; charset=utf-8")
@@ -1138,7 +1147,7 @@ func (w *WebService) SafeFileSystem() (SafeFileSystem, error) {
 	if info, err := os.Stat(w.DocRoot); err != nil {
 		return SafeFileSystem{}, err
 	} else if info.IsDir() == false {
-		return SafeFileSystem{}, fmt.Errorf("%q is not a directory", w.DocRoot)
+		return SafeFileSystem{}, NoInputError(fmt.Errorf("%q is not a directory", w.DocRoot))
 	}
 	return SafeFileSystem{http.Dir(w.DocRoot)}, nil
 }
@@ -1158,12 +1167,12 @@ func (w *WebService) SafeFileSystem() (SafeFileSystem, error) {
 //
 func MakeSafeFileSystem(docRoot string) (SafeFileSystem, error) {
 	if docRoot == "" {
-		return SafeFileSystem{}, fmt.Errorf("document root not set")
+		return SafeFileSystem{}, UsageError(fmt.Errorf("document root not set"))
 	}
 	if info, err := os.Stat(docRoot); err != nil {
 		return SafeFileSystem{}, err
 	} else if info.IsDir() == false {
-		return SafeFileSystem{}, fmt.Errorf("%q is not a directory", docRoot)
+		return SafeFileSystem{}, NoInputError(fmt.Errorf("%q is not a directory", docRoot))
 	}
 	return SafeFileSystem{http.Dir(docRoot)}, nil
 }
@@ -1262,7 +1271,7 @@ func LoadWebService(setup string) (*WebService, error) {
 	case strings.HasSuffix(setup, ".json"):
 		ws, err = loadWebServiceJSON(setup)
 	default:
-		err = fmt.Errorf("%q, unknown format.", setup)
+		err = UsageError(fmt.Errorf("%q, unknown format.", setup))
 	}
 	if err != nil {
 		return nil, err
@@ -1278,11 +1287,11 @@ func LoadWebService(setup string) (*WebService, error) {
 func loadWebServiceTOML(setup string) (*WebService, error) {
 	src, err := ioutil.ReadFile(setup)
 	if err != nil {
-		return nil, err
+		return nil, classifyLoad(err)
 	}
 	w := new(WebService)
 	if _, err := toml.Decode(string(src), &w); err != nil {
-		return nil, err
+		return nil, classifyLoad(fmt.Errorf("%s: %w", setup, err))
 	}
 	if w.DocRoot == "" {
 		w.DocRoot = "."
@@ -1300,11 +1309,11 @@ func loadWebServiceTOML(setup string) (*WebService, error) {
 func loadWebServiceJSON(setup string) (*WebService, error) {
 	src, err := ioutil.ReadFile(setup)
 	if err != nil {
-		return nil, err
+		return nil, classifyLoad(err)
 	}
 	w := new(WebService)
 	if err := json.Unmarshal(src, &w); err != nil {
-		return nil, err
+		return nil, classifyLoad(fmt.Errorf("%s: %w", setup, err))
 	}
 	if w.DocRoot == "" {
 		w.DocRoot = "."
@@ -1334,7 +1343,7 @@ func (ws *WebService) DumpWebService(fName string) error {
 	case strings.HasSuffix(fName, ".json"):
 		err = ws.dumpWebServiceJSON(fName)
 	default:
-		err = fmt.Errorf("%q, unsupported format", fName)
+		err = UsageError(fmt.Errorf("%q, unsupported format", fName))
 	}
 	if access != nil {
 		ws.Access = access
@@ -1386,7 +1395,7 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 	if err := tomlEncoder.Encode(tomlWS); err != nil {
 		return err
 	}
-	return ioutil.WriteFile(fName, buf.Bytes(), 0600)
+	return classifyWrite(ioutil.WriteFile(fName, buf.Bytes(), 0600))
 }
 
 // dumpWebServiceJSON writes a JSON file.
@@ -1431,7 +1440,7 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 	if err != nil {
 		return err
 	}
-	return ioutil.WriteFile(fName, src, 0600)
+	return classifyWrite(ioutil.WriteFile(fName, src, 0600))
 }
 
 // Run() starts a web service(s) described in the *WebService struct.
@@ -1456,10 +1465,20 @@ func (w *WebService) Run() error {
 	if err != nil {
 		return err
 	}
+	// Refuse a bad certificate pair before listening, so a missing file is
+	// 66 and a wrong one is 78 instead of an unclassified TLS error.
+	if w.Https != nil {
+		if w.Https.CertPEM == "" || w.Https.KeyPEM == "" {
+			return ConfigError(fmt.Errorf("https needs both cert_pem and key_pem"))
+		}
+		if _, err := tls.LoadX509KeyPair(w.Https.CertPEM, w.Https.KeyPEM); err != nil {
+			return classifyLoad(fmt.Errorf("%s, %s: %w", w.Https.CertPEM, w.Https.KeyPEM, err))
+		}
+	}
 
 	//FIXME: Figure out a better way to stack up handlers...
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(fs))
+	mux.Handle("/", StaticMethodRouter(http.FileServer(fs)))
 
 	// Build the middleware chain
 	// Order: RequestLogger -> AccessHandler -> ReverseProxyRouter -> StaticRouter -> mux
@@ -1487,12 +1506,12 @@ func (w *WebService) Run() error {
 			http.ListenAndServe(w.Http.Hostname(), handler)
 		}()
 		// Return our primary https service routine
-		return http.ListenAndServeTLS(w.Https.Hostname(), w.Https.CertPEM, w.Https.KeyPEM, handler)
+		return classifyListen(http.ListenAndServeTLS(w.Https.Hostname(), w.Https.CertPEM, w.Https.KeyPEM, handler))
 	case w.Https != nil:
-		return http.ListenAndServeTLS(w.Https.Hostname(), w.Https.CertPEM, w.Https.KeyPEM, handler)
+		return classifyListen(http.ListenAndServeTLS(w.Https.Hostname(), w.Https.CertPEM, w.Https.KeyPEM, handler))
 	case w.Http != nil:
-		return http.ListenAndServe(w.Http.Hostname(), handler)
+		return classifyListen(http.ListenAndServe(w.Http.Hostname(), handler))
 	default:
-		return http.ListenAndServe(":8000", handler)
+		return classifyListen(http.ListenAndServe(":8000", handler))
 	}
 }

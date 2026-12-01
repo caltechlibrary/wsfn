@@ -38,22 +38,18 @@ import (
 	"github.com/caltechlibrary/wsfn"
 )
 
-// Flag options
-var (
-	// Standard options
-	showHelp    bool
-	showVersion bool
-	showLicense bool
-	outputFName string
-	quiet       bool
-)
+// readPassword reads a password from the terminal without echoing it. It is a
+// variable so tests can answer without a terminal.
+var readPassword = func() ([]byte, error) {
+	return terminal.ReadPassword(0)
+}
 
 func initAccess(fName string) error {
 	if fName == "" {
 		fName = "access.toml"
 	}
 	if _, err := os.Stat(fName); os.IsNotExist(err) == false {
-		return fmt.Errorf("%q already exists", fName)
+		return wsfn.CantCreateError(fmt.Errorf("%q already exists", fName))
 	}
 	a := new(wsfn.Access)
 	a.AuthType = "basic"
@@ -67,7 +63,7 @@ func updateAccess(fName, username, password string) error {
 		return err
 	}
 	if a.UpdateAccess(username, password) == false {
-		return fmt.Errorf("Failed to update %s", username)
+		return wsfn.ConfigError(fmt.Errorf("Failed to update %s, unsupported encryption %q in %s", username, a.Encryption, fName))
 	}
 	return a.DumpAccess(fName)
 }
@@ -78,12 +74,12 @@ func removeAccess(fName, username string) error {
 		return err
 	}
 	if a.RemoveAccess(username) == false {
-		return fmt.Errorf("Failed to find %s", username)
+		return wsfn.NegativeError(fmt.Errorf("Failed to find %s", username))
 	}
 	return a.DumpAccess(fName)
 }
 
-func listAccess(fName string) error {
+func listAccess(w io.Writer, fName string) error {
 	var (
 		a   *wsfn.Access
 		err error
@@ -92,10 +88,15 @@ func listAccess(fName string) error {
 	if err != nil {
 		return err
 	}
-	for key, _ := range a.Map {
+	keys := make([]string, 0, len(a.Map))
+	for key := range a.Map {
 		if key != "" {
-			fmt.Fprintf(os.Stdout, "%s\n", key)
+			keys = append(keys, key)
 		}
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		fmt.Fprintf(w, "%s\n", key)
 	}
 	return nil
 }
@@ -114,14 +115,14 @@ func testAccess(fName, username, password string) error {
 		return err
 	}
 	if a.Login(username, password) == false {
-		return fmt.Errorf("Failed to authenticate %s", username)
+		return wsfn.NegativeError(fmt.Errorf("Failed to authenticate %s", username))
 	}
 	return nil
 }
 
-func listRoutes(a *wsfn.Access) error {
+func listRoutes(w io.Writer, a *wsfn.Access) error {
 	for _, route := range a.Routes {
-		fmt.Fprintf(os.Stdout, "%s\n", route)
+		fmt.Fprintf(w, "%s\n", route)
 	}
 	return nil
 }
@@ -136,7 +137,7 @@ func updateRoutes(fName string, a *wsfn.Access, args []string) error {
 		}
 		for _, route := range a.Routes {
 			if strings.HasPrefix(arg, route) || strings.HasPrefix(route, arg) {
-				return fmt.Errorf("%q collides with %q", arg, route)
+				return wsfn.NegativeError(fmt.Errorf("%q collides with %q", arg, route))
 			}
 		}
 		a.Routes = append(a.Routes, arg)
@@ -158,23 +159,23 @@ func removeRoutes(fName string, a *wsfn.Access, args []string) error {
 			}
 		}
 		if routeFound == false {
-			return fmt.Errorf("Could not find route %q", arg)
+			return wsfn.NegativeError(fmt.Errorf("Could not find route %q", arg))
 		}
 	}
 	sort.Strings(a.Routes)
 	return a.DumpAccess(fName)
 }
 
-func manageRoutes(args []string) error {
+func manageRoutes(w io.Writer, args []string) error {
 	var (
 		verb  string
 		fName string
 	)
 	switch len(args) {
 	case 0:
-		return fmt.Errorf("update, list, or remove?")
+		return wsfn.UsageError(fmt.Errorf("update, list, or remove?"))
 	case 1:
-		return fmt.Errorf("missing access filename")
+		return wsfn.UsageError(fmt.Errorf("missing access filename"))
 	case 2:
 		verb, fName = args[0], args[1]
 		args = []string{}
@@ -187,20 +188,21 @@ func manageRoutes(args []string) error {
 	}
 	switch verb {
 	case "list":
-		return listRoutes(a)
+		return listRoutes(w, a)
 	case "update":
 		return updateRoutes(fName, a, args)
 	case "remove":
 		return removeRoutes(fName, a, args)
 	default:
-		return fmt.Errorf("Unknown route action, %q", verb)
+		return wsfn.UsageError(fmt.Errorf("Unknown route action, %q", verb))
 	}
 }
 
-// showHelpTopic displays help for a specific topic or the main help
-func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) {
+// showHelpTopic displays help for a specific topic or the main help. It
+// writes nothing and returns false for a topic it does not know.
+func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) bool {
 	var helpText string
-	
+
 	switch topic {
 	case "", "help":
 		helpText = wsfn.WebaccessMainHelp
@@ -213,88 +215,105 @@ func showHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHas
 	case "config", "configuration":
 		helpText = wsfn.WebaccessConfigTopicHelp
 	default:
-		// Unknown topic - show main help with error message
-		fmt.Fprintf(w, "Unknown help topic: %s\n\n", topic)
-		fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(wsfn.WebaccessMainHelp, appName, version, releaseDate, releaseHash))
-		return
+		return false
 	}
-	
+
 	fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(helpText, appName, version, releaseDate, releaseHash))
+	return true
 }
 
-func main() {
-	appName := path.Base(os.Args[0])
+// unknownHelpTopic writes the unknown-topic message, followed by the main
+// help, to w.
+func unknownHelpTopic(w io.Writer, topic, appName, version, releaseDate, releaseHash string) {
+	fmt.Fprintf(w, "Unknown help topic: %s\n\n", topic)
+	fmt.Fprintf(w, "%s\n", wsfn.FmtHelp(wsfn.WebaccessMainHelp, appName, version, releaseDate, releaseHash))
+}
+
+// fail writes err to stderr and returns its exit code (workspace DR-0014).
+func fail(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "%s\n", err)
+	return wsfn.ExitCode(err)
+}
+
+// run is webaccess without the process around it: it takes the command line
+// (args[0] is the program name) and the three standard streams, and returns
+// the exit code, so every failure path can be tested.
+//
+// @param args {[]string} the program name followed by its arguments
+// @param stdin {io.Reader} standard input (not used; passwords are read from the terminal)
+// @param stdout {io.Writer} standard output
+// @param stderr {io.Writer} standard error
+// @returns {int} the exit code, one of the DR-0014 codes the manual lists under EXIT STATUS
+// @example
+//
+//	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	appName := path.Base(args[0])
 	// NOTE: The following are set when version.go is generated
 	version := wsfn.Version
 	releaseDate := wsfn.ReleaseDate
 	releaseHash := wsfn.ReleaseHash
-	fmtHelp := wsfn.FmtHelp
+	rest := args[1:]
 
-	// Handle -help TOPIC before flag parsing
-	// We need to check os.Args directly to support -help topic syntax
-	helpTopic := ""
-	if len(os.Args) > 1 {
-		for i := 1; i < len(os.Args); i++ {
-			if os.Args[i] == "-help" && i+1 < len(os.Args) {
-				// Check if next arg is not a flag (doesn't start with -)
-				if len(os.Args[i+1]) > 0 && os.Args[i+1][0] != '-' {
-					helpTopic = os.Args[i+1]
-					// Display help for topic and exit immediately
-					showHelpTopic(os.Stdout, helpTopic, appName, version, releaseDate, releaseHash)
-					os.Exit(0)
-				} else {
-					// Just -help, remove it so flag doesn't see it
-					newArgs := make([]string, 0, len(os.Args)-1)
-					newArgs = append(newArgs, os.Args[:i]...)
-					newArgs = append(newArgs, os.Args[i+1:]...)
-					os.Args = newArgs
-					break
-				}
+	// Handle -help TOPIC before flag parsing, which only knows -help.
+	for i := 0; i < len(rest)-1; i++ {
+		if rest[i] == "-help" && len(rest[i+1]) > 0 && rest[i+1][0] != '-' {
+			topic := rest[i+1]
+			if !showHelpTopic(stdout, topic, appName, version, releaseDate, releaseHash) {
+				unknownHelpTopic(stderr, topic, appName, version, releaseDate, releaseHash)
+				return int(wsfn.ExitUsage)
 			}
+			return int(wsfn.ExitOK)
 		}
 	}
 
 	// Standard Options
-	flag.BoolVar(&showHelp, "help", false, "display help")
-	flag.BoolVar(&showLicense, "license", false, "display license")
-	flag.BoolVar(&showVersion, "version", false, "display version")
-	flag.BoolVar(&quiet, "quiet", false, "suppress error messages")
-	flag.StringVar(&outputFName, "o", "", "write output to filename")
-
-	flag.Parse()
-	args := flag.Args()
-
-	// Setup IO
-	var err error
-
-	//in := os.Stdin
-	out := os.Stdout
-	eout := os.Stderr
+	var (
+		showHelp, showLicense, showVersion, quiet bool
+		outputFName                               string
+	)
+	flagSet := flag.NewFlagSet(appName, flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
+	flagSet.BoolVar(&showHelp, "help", false, "display help")
+	flagSet.BoolVar(&showLicense, "license", false, "display license")
+	flagSet.BoolVar(&showVersion, "version", false, "display version")
+	flagSet.BoolVar(&quiet, "quiet", false, "suppress error messages")
+	flagSet.StringVar(&outputFName, "o", "", "write output to filename")
+	if err := flagSet.Parse(rest); err != nil {
+		if err == flag.ErrHelp {
+			showHelpTopic(stdout, "", appName, version, releaseDate, releaseHash)
+			return int(wsfn.ExitOK)
+		}
+		return int(wsfn.ExitUsage)
+	}
+	args = flagSet.Args()
 
 	// Process flags and update the environment as needed.
 	if showHelp {
-		showHelpTopic(out, helpTopic, appName, version, releaseDate, releaseHash)
-		os.Exit(0)
+		showHelpTopic(stdout, "", appName, version, releaseDate, releaseHash)
+		return int(wsfn.ExitOK)
 	}
 	if showLicense {
-		fmt.Fprint(out, wsfn.LicenseText)
-		os.Exit(0)
+		fmt.Fprint(stdout, wsfn.LicenseText)
+		return int(wsfn.ExitOK)
 	}
 	if showVersion {
-		fmt.Fprintf(out, "%s %s %s\n", appName, version, releaseHash)
-		os.Exit(0)
+		fmt.Fprintf(stdout, "%s %s %s\n", appName, version, releaseHash)
+		return int(wsfn.ExitOK)
 	}
 
+	out := stdout
 	if outputFName != "" && outputFName != "-" {
-		out, err = os.Create(outputFName)
+		f, err := os.Create(outputFName)
 		if err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
+			if os.IsPermission(err) {
+				return fail(stderr, wsfn.NoPermissionError(err))
+			}
+			return fail(stderr, wsfn.CantCreateError(err))
 		}
-		defer out.Close()
+		defer f.Close()
+		out = f
 	}
-
-
 
 	verb, fName, userid := "", "", ""
 	switch len(args) {
@@ -305,75 +324,93 @@ func main() {
 	case 1:
 		verb, fName, userid = args[0], "", ""
 		if strings.Compare(verb, "routes") == 0 {
-			fmt.Fprintf(eout, "Missing action and parameters\ntry %s -h\n", appName)
-			os.Exit(1)
+			return fail(stderr, wsfn.UsageError(fmt.Errorf("Missing action and parameters\ntry %s -h", appName)))
 		}
 	case 0:
-		fmt.Fprintf(eout, "%s\n", fmtHelp(wsfn.WebaccessMainHelp, appName, version, releaseDate, releaseHash))
-		os.Exit(1)
+		fmt.Fprintf(stderr, "%s\n", wsfn.FmtHelp(wsfn.WebaccessMainHelp, appName, version, releaseDate, releaseHash))
+		return int(wsfn.ExitUsage)
 	default:
 		verb, fName, userid = args[0], "", ""
 		if strings.Compare(verb, "routes") != 0 {
-			fmt.Fprintf(eout, "To many parameters, try %s -help\n", appName)
-			os.Exit(1)
+			return fail(stderr, wsfn.UsageError(fmt.Errorf("To many parameters, try %s -help", appName)))
 		}
 	}
 
+	var err error
 	switch verb {
-		case "help":
-			topic := ""
-			if len(args) > 1 {
-				topic = args[1]
-			}
-			showHelpTopic(out, topic, appName, version, releaseDate, releaseHash)
-			os.Exit(0)
+	case "help":
+		topic := ""
+		if len(args) > 1 {
+			topic = args[1]
+		}
+		if !showHelpTopic(out, topic, appName, version, releaseDate, releaseHash) {
+			unknownHelpTopic(stderr, topic, appName, version, releaseDate, releaseHash)
+			return int(wsfn.ExitUsage)
+		}
 	case "init":
 		err = initAccess(fName)
-		if err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
+	case "update", "remove", "test":
+		// Check the command line before asking for a password.
+		if userid == "" {
+			return fail(stderr, wsfn.UsageError(fmt.Errorf("%s expects an access filename and a username", verb)))
 		}
-	case "update":
-		fmt.Fprintf(os.Stdout, "Enter a password:\n")
-		password, err := terminal.ReadPassword(0)
-		if err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		if err = updateAccess(fName, userid, string(password)); err != nil {
-			fmt.Fprintf(eout, "update failed, %s\n", err)
-			os.Exit(1)
-		}
-	case "remove":
-		if err = removeAccess(fName, userid); err != nil {
-			fmt.Fprintf(eout, "remove failed, %s\n", err)
-			os.Exit(1)
+		switch verb {
+		case "update":
+			if err = updateWithPassword(stdout, fName, userid); err != nil {
+				err = fmt.Errorf("update failed, %w", err)
+			}
+		case "remove":
+			if err = removeAccess(fName, userid); err != nil {
+				err = fmt.Errorf("remove failed, %w", err)
+			}
+		case "test":
+			if err = testWithPassword(stdout, fName, userid); err != nil {
+				err = fmt.Errorf("test failed, %w", err)
+			}
 		}
 	case "list":
-		if err = listAccess(fName); err != nil {
-			fmt.Fprintf(eout, "list failed, %s\n", err)
-			os.Exit(1)
+		if err = listAccess(out, fName); err != nil {
+			err = fmt.Errorf("list failed, %w", err)
 		}
-	case "test":
-		fmt.Fprintf(os.Stdout, "Enter a password:\n")
-		password, err := terminal.ReadPassword(0)
-		if err != nil {
-			fmt.Fprintf(eout, "%s\n", err)
-			os.Exit(1)
-		}
-		if err = testAccess(fName, userid, string(password)); err != nil {
-			fmt.Fprintf(eout, "test failed, %s\n", err)
-			os.Exit(1)
-		}
-		fmt.Fprintf(os.Stdout, "OK\n")
 	case "routes":
-		if err = manageRoutes(args[1:]); err != nil {
-			fmt.Fprintf(eout, "%s %s, failed\n%s\n", appName,
-				strings.Join(args, " "), err)
-			os.Exit(1)
+		if err = manageRoutes(out, args[1:]); err != nil {
+			err = fmt.Errorf("%s %s, failed\n%w", appName, strings.Join(args, " "), err)
 		}
 	default:
-		fmt.Fprintf(eout, "Unknown action %q, try %s -help\n", verb, appName)
-		os.Exit(1)
+		err = wsfn.UsageError(fmt.Errorf("Unknown action %q, try %s -help", verb, appName))
 	}
+	if err != nil {
+		return fail(stderr, err)
+	}
+	return int(wsfn.ExitOK)
+}
+
+// updateWithPassword asks for a password on the terminal and sets it for
+// username in the access file fName.
+func updateWithPassword(stdout io.Writer, fName, username string) error {
+	fmt.Fprintf(stdout, "Enter a password:\n")
+	password, err := readPassword()
+	if err != nil {
+		return wsfn.IOError(err)
+	}
+	return updateAccess(fName, username, string(password))
+}
+
+// testWithPassword asks for a password on the terminal, checks it against
+// username in the access file fName, and says OK if it matches.
+func testWithPassword(stdout io.Writer, fName, username string) error {
+	fmt.Fprintf(stdout, "Enter a password:\n")
+	password, err := readPassword()
+	if err != nil {
+		return wsfn.IOError(err)
+	}
+	if err = testAccess(fName, username, string(password)); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "OK\n")
+	return nil
+}
+
+func main() {
+	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
 }

@@ -1811,6 +1811,93 @@ Run with specific configuration file:
    {app_name} start /etc/{app_name}
 ~~~
 
+# EXIT STATUS
+
+The exit codes are the workspace's (sysexits based) command line tool codes.
+A script can tell what went wrong from the number alone.
+
+0
+: success; also what -help, -version and -license return
+
+2
+: usage: no action, an unknown action, option or help topic, the wrong number
+  of parameters, or a URL that does not parse or is not http or https
+
+66
+: no input: a configuration file, certificate, key or access file you named
+  does not exist, or the document root is missing or is not a directory
+
+69
+: unavailable: the address could not be listened on for a reason other than
+  being in use (for example, it is not an address of this machine)
+
+70
+: internal: a bug, or an error nothing classified
+
+73
+: cannot create: init found the file already exists, or a configuration file
+  or the file given to -o cannot be written
+
+74
+: i/o: a read or write failed part way
+
+75
+: try again later: the port is already in use
+
+77
+: no permission: the operating system refused access to a file
+
+78
+: configuration: a configuration file is present but wrong, https is set
+  without both cert_pem and key_pem, or the certificate and key are not a
+  valid pair
+
+# HTTP STATUS
+
+The service answers with the precise status for each situation (workspace
+convention for web services).
+
+200
+: a file, or a Markdown page chosen by the Accept header
+
+204
+: an OPTIONS request; the Allow header lists GET, HEAD and OPTIONS
+
+301
+: a directory requested without its trailing slash, or a configured redirect
+
+304, 416
+: a conditional or range request answered by the file server
+
+401
+: a protected route without a valid login. The WWW-Authenticate header names
+  the scheme and the response is never cached.
+
+403
+: a dot path such as .git/ or .htaccess. This is refused whoever asks;
+  /.well-known/toc.opml and /.well-known/bonbon.json are the only exceptions.
+
+404
+: no such file
+
+405
+: any method but GET, HEAD or OPTIONS on a static path; the Allow header lists
+  the methods that work
+
+500
+: a bug; the detail goes to the log, not the response
+
+502, 503, 504
+: a reverse proxy route whose backend answered with something that is not
+  HTTP (502), cannot be reached (503) or timed out (504). Any other status a
+  backend sends is passed through unchanged.
+
+An error the service makes itself is a plain page for a browser. A client that
+asks for JSON (an Accept header naming application/json and not text/html)
+gets {"error": {"status": 403, "outcome": "forbidden", "message":
+"Forbidden"}} with the same status. A 404 from the file server is always
+plain text.
+
 # TOPICS
 
 Available help topics:
@@ -2823,10 +2910,10 @@ Create access control file:
 {app_name} init access.toml
 ~~~
 
-Add a user:
+Add a user (will prompt for a password), or change a user's password:
 
 ~~~
-{app_name} add access.toml alice
+{app_name} update access.toml alice
 ~~~
 
 Remove a user:
@@ -2857,6 +2944,45 @@ Routes follow a similar pattern of update, list, remove.
 
 {app_name} routes remove access.toml "/private/"
 ~~~
+
+# EXIT STATUS
+
+The exit codes are the workspace's (sysexits based) command line tool codes.
+A script can tell what went wrong from the number alone.
+
+0
+: success; also what -help, -version and -license return
+
+1
+: no, a correct run whose answer is no: remove or test named a user that does
+  not exist, test was given the wrong password, a route collides with one
+  already defined, or a route to remove does not exist. Nothing is changed.
+
+2
+: usage: no action, an unknown action, option or help topic, the wrong number
+  of parameters, no username where one is needed, or a file name that is not
+  .toml or .json
+
+66
+: no input: the access file you named does not exist
+
+70
+: internal: a bug, or an error nothing classified
+
+73
+: cannot create: init found the file already exists, or the access file or the
+  file given to -o cannot be written
+
+74
+: i/o: the password could not be read from the terminal, or a read or write
+  failed part way
+
+77
+: no permission: the operating system refused access to a file
+
+78
+: configuration: the access file is present but wrong, or names an encryption
+  this program does not support
 
 # TOPICS
 
