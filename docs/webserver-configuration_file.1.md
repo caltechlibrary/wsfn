@@ -1,6 +1,6 @@
-% webserver-configuration_file(1) webserver user manual | version 0.1.0 c734ad4
+% webserver-configuration_file(1) webserver user manual | version 0.1.1 5692403
 % R. S. Doiel
-% 2026-01-05
+% 2026-12-01
 
 # NAME
 
