@@ -37,6 +37,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	// 3rd Party packages
@@ -72,7 +73,7 @@ func StaticRouter(next http.Handler) http.Handler {
 		}
 
 		// If given a dot file path, send forbidden
-		if IsDotPath(r.URL.Path) == true {
+		if IsDotPath(r.URL.Path) == true && IsWellKnownFile(r.URL.Path) == false {
 			http.Error(w, "Forbidden", 403)
 			ResponseLogger(r, 403, fmt.Errorf("Forbidden, requested a dot path"))
 			return
@@ -97,6 +98,98 @@ func StaticRouter(next http.Handler) http.Handler {
 		}
 
 		// If we make it this far, fall back to the default handler
+		next.ServeHTTP(w, r)
+	})
+}
+
+// wellKnownFiles are the only dot paths we serve. The Markdown Web
+// (BonBon) looks for a table of contents and a site settings file there.
+var wellKnownFiles = map[string]bool{
+	"/.well-known/toc.opml":    true,
+	"/.well-known/bonbon.json": true,
+}
+
+// IsWellKnownFile returns true if p is one of the few files under
+// /.well-known/ that are served even though the dot file guard
+// otherwise refuses dot paths.
+func IsWellKnownFile(p string) bool {
+	return wellKnownFiles[p]
+}
+
+// AcceptsMarkdown returns true if an Accept header value asks for
+// text/markdown (with a non-zero quality value).
+func AcceptsMarkdown(accept string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		fields := strings.Split(part, ";")
+		if strings.ToLower(strings.TrimSpace(fields[0])) != "text/markdown" {
+			continue
+		}
+		refused := false
+		for _, param := range fields[1:] {
+			k, v, _ := strings.Cut(strings.TrimSpace(param), "=")
+			if strings.ToLower(k) == "q" {
+				if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q == 0 {
+					refused = true
+				}
+			}
+		}
+		if !refused {
+			return true
+		}
+	}
+	return false
+}
+
+// markdownCandidate maps a request path to the Markdown file that
+// could stand in for it ("/" -> "/index.md", "/a.html" -> "/a.md",
+// "/a" -> "/a.md"). Returns "" if there is no candidate, e.g. the path
+// is already Markdown or some other kind of file.
+func markdownCandidate(p string) string {
+	switch {
+	case strings.HasSuffix(p, "/"):
+		return p + "index.md"
+	case path.Ext(p) == ".html" || path.Ext(p) == ".htm":
+		return strings.TrimSuffix(p, path.Ext(p)) + ".md"
+	case path.Ext(p) == "":
+		return p + ".md"
+	}
+	return ""
+}
+
+// MarkdownWebRouter adds Markdown Web (https://github.com/scripting/BonBon)
+// support. Markdown files are sent as text/markdown, OPML as
+// text/x-opml, and when a client sends Accept: text/markdown a request for
+// a folder, an .html page or an extensionless path is answered with the
+// Markdown file of the same name if there is one. The response carries
+// Vary: Accept and a Content-Location naming the file chosen. Dot path
+// protection is StaticRouter's job; wrap this with it.
+func MarkdownWebRouter(fs http.FileSystem, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			if alt := markdownCandidate(p); alt != "" && !hasDotPrefix(alt) {
+				if f, err := fs.Open(alt); err == nil {
+					info, serr := f.Stat()
+					f.Close()
+					if serr == nil && info.Mode().IsRegular() {
+						w.Header().Add("Vary", "Accept")
+						if AcceptsMarkdown(r.Header.Get("Accept")) {
+							w.Header().Set("Content-Location", alt)
+							r2 := r.Clone(r.Context())
+							r2.URL.Path = alt
+							r2.URL.RawPath = ""
+							r, p = r2, alt
+						}
+					}
+				}
+			}
+		}
+		switch path.Ext(p) {
+		case ".md", ".markdown":
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		case ".opml":
+			w.Header().Set("Content-Type", "text/x-opml; charset=utf-8")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -1011,7 +1104,7 @@ func (sf SafeFile) Readdir(n int) ([]os.FileInfo, error) {
 // SafeFileSystem. It serves a 403 permision error when name has
 // a file or directory who's path parts is a dot file prefix.
 func (fs SafeFileSystem) Open(p string) (http.File, error) {
-	if hasDotPrefix(p) {
+	if hasDotPrefix(p) && IsWellKnownFile(p) == false {
 		// If dot file setup to return a 403 response by
 		// passing an OS level file permission error
 		return nil, os.ErrPermission
@@ -1370,7 +1463,7 @@ func (w *WebService) Run() error {
 
 	// Build the middleware chain
 	// Order: RequestLogger -> AccessHandler -> ReverseProxyRouter -> StaticRouter -> mux
-	var handler http.Handler = mux
+	var handler http.Handler = MarkdownWebRouter(fs, mux)
 	
 	// Add StaticRouter for dot file protection and content type headers
 	handler = StaticRouter(handler)

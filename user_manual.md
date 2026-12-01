@@ -14,6 +14,7 @@
     - [CORS](cors.md)
     - [Encryption](encryption.md)
       - [TLS](tls.md)
+    - [Markdown Web](markdown-web.md)
     - [Redirects](redirects.md)
     - [Reverse Proxy](reverse-proxy.md)
     - [Static Websites](static-website.md)
