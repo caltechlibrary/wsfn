@@ -56,6 +56,36 @@ Your CORS policy and your authentication apply in front of the proxied
 service. If the service also sends CORS headers, both apply, so configure CORS
 in one place.
 
+## Telling the service who logged in
+
+A service behind Apache and Shibboleth usually trusts a header such as
+X-Remote-User, which Apache sets from the login. webserver can do the same
+for a service you run beside it in development. Name the header:
+
+~~~toml
+remote_user_header = "X-Remote-User"
+
+[reverse_proxy]
+"/tms/" = "http://localhost:8123/"
+~~~
+
+It is off by default, and then nothing is added or removed, so a site behind
+another front end that already sets the header is left alone. When it is set,
+every proxied request has any copy of the header that the client sent removed,
+whatever its capitalization and also the spelling with underscores
+(X_Remote_User), which a CGI or WSGI service reads as the same variable. Then,
+if the request logged in to webserver on a path that the access file protects
+(see AUTHENTICATION), the header is set to the user name. A request on a path
+with no login reaches the service with no such header, even if the client sent
+credentials, because webserver did not check them. The Authorization header is
+passed on as it came.
+
+The service has to trust the header, so it must not be reachable except through
+webserver (or a firewall that allows only webserver): anyone who can connect to
+the service directly can send the header themselves. The name must be a valid
+header name and not Authorization or Host; anything else is exit 78 when the
+configuration loads.
+
 # SEE ALSO
 
 webserver(1)

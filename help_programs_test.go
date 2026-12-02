@@ -15,7 +15,7 @@ import (
 // written out here as an independent check on what is cut from the manuals.
 var helpPrograms = map[string][]string{
 	"webserver": {"help", "init", "start", "htdocs", "url", "cert_pem", "key_pem", "access", "configuration_file", "http_and_https",
-		"static_website", "markdown_web", "cors", "authentication", "tls_and_certbot", "redirects", "content_types",
+		"static_website", "markdown_web", "cors", "authentication", "tls_and_certbot", "redirects", "content_types", "response_headers",
 		"reverse_proxy", "exit_status", "http_status"},
 	"webaccess": {"help", "init", "update", "remove", "list", "test", "routes", "access_control", "access_file", "passwords", "exit_status"},
 }
@@ -236,8 +236,8 @@ func TestEveryTopicHasACurrentDocsPage(t *testing.T) {
 			}
 		}
 	}
-	if total != 31 {
-		t.Errorf("expected 31 topics across the programs, counted %d", total)
+	if total != 32 {
+		t.Errorf("expected 32 topics across the programs, counted %d", total)
 	}
 }
 

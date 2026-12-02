@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -283,5 +284,43 @@ func TestResponseHeadersLongerPrefixWins(t *testing.T) {
 		if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != want {
 			t.Errorf("%s: expected %q alone, got %q", path, want, got)
 		}
+	}
+}
+
+// TestHeaderSettingsAreRefusedWhenTheFileLoads checks a bad response_headers or
+// remote_user_header is exit 78 when the configuration file loads, as a bad
+// content type is, and not only when the server starts: the help says so.
+func TestHeaderSettingsAreRefusedWhenTheFileLoads(t *testing.T) {
+	dir := t.TempDir()
+	for name, src := range map[string]string{
+		"bad header name":  "htdocs = \".\"\n[response_headers.\"/\"]\n\"X Bad\" = \"v\"\n",
+		"no leading slash": "htdocs = \".\"\n[response_headers.\"tms\"]\n\"X-Ok\" = \"v\"\n",
+		"set-cookie":       "htdocs = \".\"\n[response_headers.\"/\"]\n\"Set-Cookie\" = \"a=b\"\n",
+		"non-ASCII value":  "htdocs = \".\"\n[response_headers.\"/\"]\n\"X-Ok\" = \"café\"\n",
+		"bad remote user":  "htdocs = \".\"\nremote_user_header = \"X Remote\"\n",
+		"authorization":    "htdocs = \".\"\nremote_user_header = \"Authorization\"\n",
+	} {
+		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "_")+".toml")
+		os.WriteFile(p, []byte(src), 0o600)
+		if _, err := LoadWebService(p); err == nil || ExitCode(err) != 78 {
+			t.Errorf("%s: expected a configuration error (78) at load, got %v", name, err)
+		}
+	}
+}
+
+// TestResponseHeadersReplaceWhatAnErrorSets pins what the help says: a
+// configured Cache-Control replaces the no-store that wsfn sends with a 401,
+// and a prefix that sets none leaves no-store alone.
+func TestResponseHeadersReplaceWhatAnErrorSets(t *testing.T) {
+	base := runServer(t, &WebService{
+		DocRoot:         t.TempDir(),
+		Access:          aliceAccess("/a/", "/b/"),
+		ResponseHeaders: map[string]map[string]string{"/a/": {"Cache-Control": "no-cache"}},
+	})
+	if resp, _ := get(t, base+"/a/x", nil, "", ""); resp.StatusCode != 401 || resp.Header.Get("Cache-Control") != "no-cache" {
+		t.Errorf("/a/: expected a 401 with the configured Cache-Control, got %d %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	}
+	if resp, _ := get(t, base+"/b/x", nil, "", ""); resp.StatusCode != 401 || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("/b/: expected a 401 with no-store, got %d %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
 	}
 }

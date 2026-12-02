@@ -169,8 +169,15 @@ redirects_csv
 [content_types]
 : the content type for a file extension; see the CONTENT TYPES topic
 
+[response_headers]
+: headers added to every response under a path; see the RESPONSE HEADERS topic
+
 [reverse_proxy]
 : paths forwarded to other services; see the REVERSE PROXY topic
+
+remote_user_header
+: the header that proxied services get the logged in user in; see the REVERSE
+  PROXY topic
 
 ## Mistakes
 
@@ -707,6 +714,43 @@ type is type/subtype, with parameters if you want them (text/plain;
 charset=utf-8), and ASCII, because it goes in an HTTP header. A type that
 cannot be sent is exit 78 when the configuration loads.
 
+# RESPONSE HEADERS
+
+[response_headers] adds headers to every response under a path prefix: a file,
+a page from a proxied service, a redirect, an error. It does what Apache's
+Header always set does inside a Location block, for example keeping the pages
+of an application from being cached.
+
+~~~toml
+[response_headers."/"]
+"Referrer-Policy" = "same-origin"
+
+[response_headers."/tms/"]
+"Cache-Control" = "no-cache, must-revalidate"
+~~~
+
+With this every response carries Referrer-Policy: same-origin, and the
+responses under /tms/ also carry the Cache-Control header.
+
+## Rules
+
+A prefix starts with a slash. A request is matched on its cleaned path, so
+/tms and /tms/ are the same place. Every prefix that covers a path adds its
+headers; when two set the same header, the longer prefix wins, so the table
+above gives /tms/ both headers and any other page only the first. A header
+name may be written in any case.
+
+A configured header replaces a value of the same name instead of adding one,
+including one that a proxied service sent: the browser gets one Cache-Control,
+yours. It also replaces one that webserver itself sets on an error, such as the
+no-store sent with a 401, so set Cache-Control for a prefix only when that is
+what you want for its errors too.
+
+A header name is letters, digits and the usual token characters, and a value is
+printable ASCII (no line break), because both go in an HTTP header. Content-Length
+and Content-Encoding, which webserver sets itself, and Set-Cookie are refused. A
+header that cannot be sent is exit 78 when the configuration loads.
+
 # REVERSE PROXY
 
 A reverse proxy forwards requests whose path starts with a prefix to another
@@ -752,6 +796,36 @@ that asks for JSON gets {"error": {...}} (see HTTP STATUS).
 Your CORS policy and your authentication apply in front of the proxied
 service. If the service also sends CORS headers, both apply, so configure CORS
 in one place.
+
+## Telling the service who logged in
+
+A service behind Apache and Shibboleth usually trusts a header such as
+X-Remote-User, which Apache sets from the login. webserver can do the same
+for a service you run beside it in development. Name the header:
+
+~~~toml
+remote_user_header = "X-Remote-User"
+
+[reverse_proxy]
+"/tms/" = "http://localhost:8123/"
+~~~
+
+It is off by default, and then nothing is added or removed, so a site behind
+another front end that already sets the header is left alone. When it is set,
+every proxied request has any copy of the header that the client sent removed,
+whatever its capitalization and also the spelling with underscores
+(X_Remote_User), which a CGI or WSGI service reads as the same variable. Then,
+if the request logged in to webserver on a path that the access file protects
+(see AUTHENTICATION), the header is set to the user name. A request on a path
+with no login reaches the service with no such header, even if the client sent
+credentials, because webserver did not check them. The Authorization header is
+passed on as it came.
+
+The service has to trust the header, so it must not be reachable except through
+webserver (or a firewall that allows only webserver): anyone who can connect to
+the service directly can send the header themselves. The name must be a valid
+header name and not Authorization or Host; anything else is exit 78 when the
+configuration loads.
 
 # EXIT STATUS
 

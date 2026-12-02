@@ -1126,6 +1126,13 @@ htdocs = "htdocs"
 #
 #redirects_csv = "redirects.csv"
 
+#
+# The header that services behind [reverse_proxy] get the logged in user in,
+# as Apache sets X-Remote-User with Shibboleth. Any copy the client sends is
+# removed. Off by default. See "webserver help reverse_proxy". Uncomment to use.
+#
+#remote_user_header = "X-Remote-User"
+
 # Setting up standard http support
 [http]
 host = "localhost"
@@ -1178,6 +1185,16 @@ port = "8000"
 # Uncomment to use.
 #[reverse_proxy]
 #"/api/" = "http://localhost:9000/"
+
+#
+# Response headers: headers added to every response under a path prefix, the
+# longer prefix winning for the same header. See "webserver help response_headers".
+#
+# Uncomment to use.
+#[response_headers."/"]
+#"Referrer-Policy" = "same-origin"
+#[response_headers."/app/"]
+#"Cache-Control" = "no-cache, must-revalidate"
 
 `)
 }
@@ -1550,6 +1567,12 @@ func LoadWebService(setup string) (*WebService, error) {
 		return nil, fmt.Errorf("%s: %w", setup, err)
 	}
 	if err := validateContentTypes(ws.ContentTypes); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
+	if err := validateResponseHeaders(ws.ResponseHeaders); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
+	if err := validateRemoteUserHeader(ws.RemoteUserHeader); err != nil {
 		return nil, fmt.Errorf("%s: %w", setup, err)
 	}
 	for _, s := range []*Service{ws.Http, ws.Https} {

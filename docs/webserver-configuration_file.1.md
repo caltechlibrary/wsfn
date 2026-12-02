@@ -60,8 +60,15 @@ redirects_csv
 [content_types]
 : the content type for a file extension; see the CONTENT TYPES topic
 
+[response_headers]
+: headers added to every response under a path; see the RESPONSE HEADERS topic
+
 [reverse_proxy]
 : paths forwarded to other services; see the REVERSE PROXY topic
+
+remote_user_header
+: the header that proxied services get the logged in user in; see the REVERSE
+  PROXY topic
 
 ## Mistakes
 
