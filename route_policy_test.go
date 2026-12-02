@@ -1,11 +1,14 @@
 package wsfn
 
 import (
+	"bytes"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -54,7 +57,7 @@ func status(t *testing.T, url, user, pass string) int {
 // [access] section with no routes protects every path; here routes is empty and
 // route_users is not, and /open/ must stay open (the apps case: web root open,
 // each application protected). So "no routes" means "every path" only when
-// route_users is empty too. Needs a refinement record before the code is written.
+// route_users is empty too. That is wsfn/DR-0012.
 func TestRouteUsersAdmitOnlyListedUsers(t *testing.T) {
 	root := t.TempDir()
 	for _, d := range []string{"cold", "tms", "open"} {
@@ -449,4 +452,81 @@ func TestCORSRoutesLoadWithConfiguration(t *testing.T) {
 	if !ws.CORSRoutes["/api/"].Off {
 		t.Errorf("JSON did not load: %+v", ws.CORSRoutes)
 	}
+}
+
+// ============================================================================
+// wsfn/DR-0012: when "no routes" still means every path
+// ============================================================================
+
+// TestRouteUsersWithRoutesSlashKeepTheSiteClosed checks routes = ["/"] with
+// route_users: every path needs a login, and a list still decides where it
+// covers. This is how a site says "everything behind a login, some of it for
+// named users".
+func TestRouteUsersWithRoutesSlashKeepTheSiteClosed(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "cold"), 0o755)
+	os.WriteFile(filepath.Join(root, "cold", "x.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(root, "y.txt"), []byte("y"), 0o644)
+	base := runServer(t, &WebService{DocRoot: root, Access: usersAccess(
+		[]string{"/"}, map[string][]string{"/cold/": {"alice"}}, "alice", "bob")})
+	tests := []struct {
+		path, user, pass string
+		want             int
+	}{
+		{"/y.txt", "", "", 401},          // routes = ["/"] closes the root
+		{"/y.txt", "bob", "secret", 200}, // any user in the access file
+		{"/cold/x.txt", "", "", 401},
+		{"/cold/x.txt", "bob", "secret", 403}, // the list decides where it covers
+		{"/cold/x.txt", "alice", "secret", 200},
+	}
+	for _, tt := range tests {
+		if got := status(t, base+tt.path, tt.user, tt.pass); got != tt.want {
+			t.Errorf("%s as %q: expected %d, got %d", tt.path, tt.user, tt.want, got)
+		}
+	}
+}
+
+// TestAccessStartupLogSaysWhatIsProtected checks the server logs, when it
+// starts, which prefixes need a login and which need a list, or that every path
+// needs a login, so a site more open than its author meant shows it.
+func TestAccessStartupLogSaysWhatIsProtected(t *testing.T) {
+	logged := func(a *Access) string {
+		var buf lockedBuffer
+		log.SetOutput(&buf)
+		defer log.SetOutput(os.Stderr)
+		runServer(t, &WebService{DocRoot: t.TempDir(), Access: a})
+		return buf.String()
+	}
+	got := logged(usersAccess([]string{"/tms/"}, map[string][]string{"/cold/": {"alice", "bob"}}, "alice", "bob"))
+	for _, want := range []string{"access:", "/tms/", "/cold/", "list"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the start-up log should mention %q, got:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "every path") {
+		t.Errorf("the log says every path needs a login when only two prefixes do:\n%s", got)
+	}
+	got = logged(usersAccess(nil, nil, "alice"))
+	if !strings.Contains(got, "access:") || !strings.Contains(got, "every path") {
+		t.Errorf("with no routes and no route_users the log should say every path needs a login, got:\n%s", got)
+	}
+}
+
+// lockedBuffer is a bytes.Buffer safe to write from the server's goroutine and
+// read from the test.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
