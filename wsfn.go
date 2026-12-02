@@ -1744,13 +1744,20 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 // Run() starts a web service(s) described in the *WebService struct.
 func (w *WebService) Run() error {
 	var err error
-	if w.DocRoot == "" {
+	switch {
+	case w.NoStatic:
+		// No file is served, so there is no document root to default to the
+		// working directory and publish (wsfn/DR-0011).
+		log.Printf("Static files are off (no_static)")
+	case w.DocRoot == "":
 		w.DocRoot, err = os.Getwd()
 		if err != nil {
 			return err
 		}
+		fallthrough
+	default:
+		log.Printf("Document root %s", w.DocRoot)
 	}
-	log.Printf("Document root %s", w.DocRoot)
 	// A policy that cannot work is refused before listening.
 	if err = w.CORS.Validate(); err != nil {
 		return err
@@ -1787,10 +1794,13 @@ func (w *WebService) Run() error {
 		log.Printf("Listening for %s", w.Https.String())
 	}
 
-	// Setup our Safe file system handler.
-	fs, err := w.SafeFileSystem()
-	if err != nil {
-		return err
+	// Setup our Safe file system handler, unless no files are served.
+	var fs SafeFileSystem
+	if !w.NoStatic {
+		fs, err = w.SafeFileSystem()
+		if err != nil {
+			return err
+		}
 	}
 	// Refuse a bad certificate pair before listening, so a missing file is
 	// 66 and a wrong one is 78 instead of an unclassified TLS error.
@@ -1804,16 +1814,25 @@ func (w *WebService) Run() error {
 	}
 
 	//FIXME: Figure out a better way to stack up handlers...
-	mux := http.NewServeMux()
-	mux.Handle("/", ContentTypeRouter(w.ContentTypes, StaticMethodRouter(http.FileServer(fs))))
+	var handler http.Handler
+	if w.NoStatic {
+		// Nothing is served from disk: what is not proxied, redirected or
+		// mounted is not found.
+		handler = http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+			sendError(res, req, http.StatusNotFound, "Not Found")
+		})
+	} else {
+		mux := http.NewServeMux()
+		mux.Handle("/", ContentTypeRouter(w.ContentTypes, StaticMethodRouter(http.FileServer(fs))))
 
-	// Build the middleware chain
-	// Order: RequestLogger -> AccessHandler -> ReverseProxyRouter -> StaticRouter -> mux
-	var handler http.Handler = MarkdownWebRouter(fs, mux)
-	
-	// Add StaticRouter for dot file protection and content type headers
-	handler = StaticRouter(handler)
-	
+		// Build the middleware chain
+		// Order: RequestLogger -> AccessHandler -> ReverseProxyRouter -> StaticRouter -> mux
+		handler = MarkdownWebRouter(fs, mux)
+
+		// Add StaticRouter for dot file protection and content type headers
+		handler = StaticRouter(handler)
+	}
+
 	// Add ReverseProxyRouter if reverse proxy routes are configured
 	if w.ReverseProxy != nil && w.ReverseProxy.HasReverseProxyRoutes() {
 		handler = w.ReverseProxy.ReverseProxyRouter(handler)

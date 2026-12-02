@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -176,5 +177,61 @@ func TestMountsAreHeldToResponseHeaders(t *testing.T) {
 	})
 	if resp, _ := get(t, base+"/api/x", nil, "", ""); resp.Header.Get("Cache-Control") != "no-store" {
 		t.Errorf("expected the response header on a mount, got %q", resp.Header.Get("Cache-Control"))
+	}
+}
+
+// TestNoStaticServesNoFiles checks no_static without any mount: the working
+// directory is not published, a document root that is set is not served either,
+// every other path is 404 (a JSON error when the client asks for JSON), and a
+// proxied route and a redirect still work.
+func TestNoStaticServesNoFiles(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "private.txt"), []byte("private"), 0o644)
+	os.WriteFile(filepath.Join(root, "index.html"), []byte("<h1>home</h1>"), 0o644)
+	t.Chdir(root)
+	backend, hits := countingBackend(t)
+
+	// An empty DocRoot: the working directory must not be published.
+	base := runServer(t, &WebService{
+		NoStatic:     true,
+		ReverseProxy: proxyRoute(t, "/api/", backend.URL+"/"),
+		Redirects:    map[string]string{"/old/": "/api/new"},
+	})
+	for _, target := range []string{"/private.txt", "/", "/index.html", "/../private.txt", "/.git/config"} {
+		if resp, body := get(t, base+target, nil, "", ""); resp.StatusCode != 404 || strings.Contains(body, "private") || strings.Contains(body, "home") {
+			t.Errorf("%s: expected 404, got %d %q", target, resp.StatusCode, body)
+		}
+	}
+	resp, body := get(t, base+"/private.txt", map[string]string{"Accept": "application/json"}, "", "")
+	if resp.StatusCode != 404 || !strings.Contains(body, `"status"`) {
+		t.Errorf("expected the JSON error body for a client that asks for JSON, got %d %q", resp.StatusCode, body)
+	}
+	if resp, body := get(t, base+"/api/x", nil, "", ""); resp.StatusCode != 200 || body != "backend" || *hits != 1 {
+		t.Errorf("the proxied route should still work, got %d %q hits=%d", resp.StatusCode, body, *hits)
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if r, err := client.Get(base + "/old/"); err != nil || r.StatusCode != 301 || r.Header.Get("Location") != "/api/new/" {
+		t.Errorf("the redirect should still work, got %v %v", r, err)
+	}
+
+	// A DocRoot that is set loses to no_static.
+	withRoot := runServer(t, &WebService{DocRoot: root, NoStatic: true})
+	if resp, body := get(t, withRoot+"/private.txt", nil, "", ""); resp.StatusCode != 404 || strings.Contains(body, "private") {
+		t.Errorf("a document root must not be served with no_static, got %d %q", resp.StatusCode, body)
+	}
+}
+
+// TestNoStaticNeedsNoDocumentRoot checks a service with no files does not need
+// a document root that exists: a program that embeds the package and serves
+// none has no directory to name.
+func TestNoStaticNeedsNoDocumentRoot(t *testing.T) {
+	base := runServer(t, &WebService{DocRoot: filepath.Join(t.TempDir(), "does-not-exist"), NoStatic: true})
+	if resp, _ := get(t, base+"/x", nil, "", ""); resp.StatusCode != 404 {
+		t.Errorf("expected 404, got %d", resp.StatusCode)
+	}
+	// Without no_static the same document root is refused (exit 66).
+	ws := &WebService{DocRoot: filepath.Join(t.TempDir(), "does-not-exist"), Http: &Service{Scheme: "http", Host: "127.0.0.1", Port: "0"}}
+	if got := runOrTimeout(t, ws); got != 66 {
+		t.Errorf("a missing document root should be exit 66 without no_static, got %d", got)
 	}
 }
