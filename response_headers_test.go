@@ -256,3 +256,32 @@ func TestResponseHeadersReplaceTheBackendsOwn(t *testing.T) {
 		t.Errorf("expected the configured Cache-Control alone, got %q", got)
 	}
 }
+
+// TestResponseHeadersLongerPrefixWins checks that when two prefixes set the
+// same header for a path the longer one wins, in any letter case of the name,
+// and that the shorter one still applies outside it.
+func TestResponseHeadersLongerPrefixWins(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "docs", "deep"), 0o755)
+	for _, p := range []string{"b.txt", "docs/a.txt", "docs/deep/c.txt"} {
+		os.WriteFile(filepath.Join(root, filepath.FromSlash(p)), []byte("x"), 0o644)
+	}
+	base := runServer(t, &WebService{
+		DocRoot: root,
+		ResponseHeaders: map[string]map[string]string{
+			"/":           {"Cache-Control": "no-store"},
+			"/docs/":      {"cache-control": "max-age=60"},
+			"/docs/deep/": {"Cache-Control": "max-age=5"},
+		},
+	})
+	for path, want := range map[string]string{
+		"/b.txt":           "no-store",
+		"/docs/a.txt":      "max-age=60",
+		"/docs/deep/c.txt": "max-age=5",
+	} {
+		resp, _ := get(t, base+path, nil, "", "")
+		if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: expected %q alone, got %q", path, want, got)
+		}
+	}
+}
