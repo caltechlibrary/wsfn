@@ -1,7 +1,7 @@
 
 # wsfn
 
-- Example [webserver.toml](webserver.toml-example) an example configuration file with comments.
+- Example [webserver.toml](webservice.toml-example) an example configuration file with comments.
 
 Generate a default "webserver.toml" with the following command.
 

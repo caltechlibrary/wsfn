@@ -9,7 +9,7 @@ import (
 	"github.com/caltechlibrary/wsfn"
 )
 
-// ExampleWebService_Run_embedding is the example in webserver.3.md: a program
+// ExampleWebService_Run_embedding is the example in docs/embedding.md: a program
 // that serves its own API through wsfn and no files. It is compiled by go test
 // and not run (it has no Output comment), so the documented API stays real.
 func ExampleWebService_Run_embedding() {

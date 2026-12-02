@@ -62,5 +62,4 @@ upgrading: access files must be recreated, and `[cors]`, `[redirects]` and
 - [Getting Help, Reporting bugs](https://github.com/caltechlibrary/wsfn/issues)
 - [LICENSE](https://caltechlibrary.github.io/wsfn/LICENSE)
 - [Installation](INSTALL.md)
-- [About](about.md)
 

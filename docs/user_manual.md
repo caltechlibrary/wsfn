@@ -1,7 +1,7 @@
 
 # User Manual
 
-- [Installation](INSTALL.md)
+- [Installation](../INSTALL.md)
 - Manual Pages
   - [webaccess](webaccess.1.md)
   - [webserver](webserver.1.md)
@@ -19,8 +19,8 @@
     - [Reverse Proxy](reverse-proxy.md)
     - [Static Websites](static-website.md)
     - [Static Websites with an API](static-with-api.md)
-- [Example TOML configuraiton](webservice.toml-example)
-- [About](about.md)
+- [Embedding in a Go program](embedding.md)
+- [Example TOML configuration](webservice.toml-example)
 
 
 
