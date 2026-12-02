@@ -171,6 +171,9 @@ func (c *CORSPolicy) Validate() error {
 	bad := func(format string, a ...interface{}) error {
 		return ConfigError(fmt.Errorf("cors: "+format, a...))
 	}
+	if c.Off {
+		return bad("off is only for an entry of cors_routes")
+	}
 	origins := c.allowedOrigins()
 	if len(origins) == 0 {
 		return bad("no origin: set origin or origins (origins = [\"*\"] allows any origin)")

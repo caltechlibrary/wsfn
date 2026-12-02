@@ -1533,6 +1533,9 @@ func LoadWebService(setup string) (*WebService, error) {
 	if err := validateContentTypes(ws.ContentTypes); err != nil {
 		return nil, fmt.Errorf("%s: %w", setup, err)
 	}
+	if err := validateCORSRoutes(ws.CORSRoutes); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
+	}
 	if err := validateResponseHeaders(ws.ResponseHeaders); err != nil {
 		return nil, fmt.Errorf("%s: %w", setup, err)
 	}
@@ -1736,6 +1739,9 @@ func (w *WebService) Run() error {
 	if err = validateContentTypes(w.ContentTypes); err != nil {
 		return err
 	}
+	if err = validateCORSRoutes(w.CORSRoutes); err != nil {
+		return err
+	}
 	if err = validateResponseHeaders(w.ResponseHeaders); err != nil {
 		return err
 	}
@@ -1807,7 +1813,7 @@ func (w *WebService) Run() error {
 	if policy == nil {
 		policy = DefaultCORSPolicy()
 	}
-	handler = policy.Handler(handler)
+	handler = CORSRouter(policy, w.CORSRoutes, handler)
 
 	// Response headers by path prefix go on every response, an error or a
 	// preflight included (wsfn/DR-0011).
