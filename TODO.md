@@ -32,6 +32,11 @@
 
 + [ ] `.mjs` files need to be served as "text/javascript" per https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules
 
+- [ ] **Stand in for Apache plus Shibboleth in development (2026-12-02, from the tms install plan on `apps`).** Read from the code and docs only, not yet run; `reverse_proxy_test.go` and the redirect tests cover prefix stripping and `[redirects]`. Two gaps, both found because `apps` does these in Apache and tms cannot be tested the same way here:
+  - [ ] **Set `X-Remote-User` from the authenticated user** on proxied requests, and always remove any client-sent copy (Apache: `RequestHeader unset` then `RequestHeader set X-Remote-User "%{REMOTE_USER}e"`). Today nothing in `wsfn.go` sets it, so tms's production auth mode (`x-remote-user`) cannot be exercised locally and its dev mode (`basic-dev`, reads `Authorization`) is a different code path. Needs a per-route or global setting (off by default) and a test that a client's own `X-Remote-User` never reaches the backend.
+  - [ ] **Per-route response headers**, at least `Cache-Control` (Apache: `Header always set Cache-Control "no-cache, must-revalidate"` in `<Location>`). The only `Cache-Control` in the code is the hard-coded `no-store` on error paths.
+  - Already fine, to confirm by running it: a `[reverse_proxy]` entry `"/tms/" = "http://localhost:8123/"` strips the prefix like `ProxyPassMatch "^/tms/(.*)"`; a `[redirects]` entry sends `/tms` to `/tms/`; the proxied request keeps the original `Host` (`ProxyPreserveHost On`).
+
 ## After v0.1.1: embedding in other Go programs, and extensibility
 
 Decided 2026-12-01 (author): not for v0.1.1. The findings, with the evidence and the
