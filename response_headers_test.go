@@ -94,6 +94,12 @@ func TestRemoteUserHeaderCannotBeForged(t *testing.T) {
 	if got := seen.Get("X-Remote-User"); got != "alice" {
 		t.Errorf("a forged header won over the login: got %q", got)
 	}
+	// WSGI and CGI backends (DIBS is Python) turn X_Remote_User and X-Remote-User
+	// into the same variable, so the underscore spelling is removed too.
+	get(t, base+"/tms/x", map[string]string{"X_Remote_User": "admin"}, "alice", "secret")
+	if got := seen.Get("X_Remote_User"); got != "" {
+		t.Errorf("an underscore spelling of the header reached the backend: %q", got)
+	}
 	// A proxied path nobody logs in to: the header is removed, not passed on.
 	base2 := runServer(t, &WebService{
 		DocRoot:          t.TempDir(),
@@ -210,5 +216,43 @@ func TestResponseHeadersAreValidated(t *testing.T) {
 		if got := runOrTimeout(t, ws); got != 78 {
 			t.Errorf("%v: expected 78, got %d", m, got)
 		}
+	}
+}
+
+// TestRemoteUserHeaderIgnoresUnverifiedCredentials checks credentials sent to
+// a path that needs no login do not set the header: they were never checked,
+// so "alice" with any password would otherwise become the remote user.
+func TestRemoteUserHeaderIgnoresUnverifiedCredentials(t *testing.T) {
+	backend, seen := backendSeeing(t)
+	rps := proxyRoute(t, "/open/", backend.URL+"/")
+	base := runServer(t, &WebService{
+		DocRoot:          t.TempDir(),
+		Access:           aliceAccess("/tms/"),
+		ReverseProxy:     rps,
+		RemoteUserHeader: "X-Remote-User",
+	})
+	get(t, base+"/open/x", nil, "alice", "not-the-password")
+	if got := seen.Get("X-Remote-User"); got != "" {
+		t.Errorf("unverified credentials set the remote user: %q", got)
+	}
+}
+
+// TestResponseHeadersReplaceTheBackendsOwn checks a configured header replaces
+// the value a proxied backend sent (Apache's Header always set), so the client
+// does not get two Cache-Control headers.
+func TestResponseHeadersReplaceTheBackendsOwn(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=999")
+		w.Write([]byte("backend"))
+	}))
+	t.Cleanup(backend.Close)
+	base := runServer(t, &WebService{
+		DocRoot:         t.TempDir(),
+		ReverseProxy:    proxyRoute(t, "/tms/", backend.URL+"/"),
+		ResponseHeaders: map[string]map[string]string{"/tms/": {"Cache-Control": "no-cache, must-revalidate"}},
+	})
+	resp, _ := get(t, base+"/tms/x", nil, "", "")
+	if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != "no-cache, must-revalidate" {
+		t.Errorf("expected the configured Cache-Control alone, got %q", got)
 	}
 }

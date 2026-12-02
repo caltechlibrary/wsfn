@@ -1748,6 +1748,12 @@ func (w *WebService) Run() error {
 	if err = validateContentTypes(w.ContentTypes); err != nil {
 		return err
 	}
+	if err = validateResponseHeaders(w.ResponseHeaders); err != nil {
+		return err
+	}
+	if err = validateRemoteUserHeader(w.RemoteUserHeader); err != nil {
+		return err
+	}
 	for _, s := range []*Service{w.Http, w.Https} {
 		if err = s.Validate(); err != nil {
 			return err
@@ -1798,6 +1804,10 @@ func (w *WebService) Run() error {
 		handler = redirects.RedirectRouter(handler)
 	}
 
+	// The remote user header is set after the login is checked and before the
+	// proxy sees the request (wsfn/DR-0011).
+	handler = RemoteUserRouter(w.RemoteUserHeader, w.Access, handler)
+
 	// Add AccessHandler for authentication
 	handler = AccessHandler(handler, w.Access)
 
@@ -1810,6 +1820,10 @@ func (w *WebService) Run() error {
 		policy = DefaultCORSPolicy()
 	}
 	handler = policy.Handler(handler)
+
+	// Response headers by path prefix go on every response, an error or a
+	// preflight included (wsfn/DR-0011).
+	handler = ResponseHeaderRouter(w.ResponseHeaders, handler)
 
 	// Add RequestLogger for request logging
 	handler = RequestLogger(handler)
