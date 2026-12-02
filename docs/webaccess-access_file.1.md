@@ -23,7 +23,15 @@ routes = [ "/private/", "/admin/" ]
 
 [access.alice]
 hash = "$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY"
+
+[access.bob]
+hash = "$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY"
+
+[route_users]
+"/admin/" = [ "alice" ]
 ~~~
+
+Here anyone in the file may use /private/, and only alice may use /admin/.
 
 ## Settings
 
@@ -39,6 +47,10 @@ encryption
 
 routes
 : the paths that need a login; see the ACCESS CONTROL topic
+
+[route_users]
+: a table from a path to the users who may use it; the others get 403. With no
+  routes, only these paths need a login; see the ACCESS CONTROL topic
 
 [access.NAME]
 : one table for each user, holding the hash of the password

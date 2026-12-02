@@ -518,10 +518,42 @@ webserver access webserver.toml access.toml
 
 ## Which paths
 
-The access file's routes say which paths need a login. With no routes every
-path is protected. A route covers a whole directory name: /private covers
-/private and /private/x and not /privatefoo. The request path is cleaned
-before it is compared, so /public/../private/x is /private/x and is protected.
+The access file says which paths need a login. Its routes name them, and its
+route_users name them too and limit each to a list of users (see below). With
+neither, every path is protected, so a file that holds only users locks the whole
+site.
+
+Adding route_users to such a file changes that. With route_users and no routes
+only the paths in route_users need a login, and the rest of the site, the web
+root included, is open. Write routes = [ "/" ] as well to keep everything behind
+a login. When it starts webserver writes a line to its log, beginning access:,
+that says which paths need a login and which are limited to a list, or that every
+path needs a login; read it after you change the file.
+
+A route covers a whole directory name: /private covers /private and /private/x
+and not /privatefoo. The request path is cleaned before it is compared, so
+/public/../private/x is /private/x and is protected.
+
+## Limiting a path to some users
+
+route_users, a table in the access file, gives a path and the users who may use
+it. It is for a site where each application admits different people, as the
+applications behind Apache and Shibboleth do, with the web root left open. The
+access file example is in the ACCESS FILE topic of webaccess(1).
+
+A user who can log in but is not on the list of the path gets 403, not 401: the
+password was right, so the browser is not asked for it again. A wrong or missing
+password is always 401, so the answer does not say whether a user exists. The
+list covers everything webserver serves under the path: files, a proxied
+service and redirects. A refused request never reaches the service, and the log
+says who was refused and where.
+
+When two paths cover a request, the longer one decides: /apps/ limited to alice
+and /apps/cold/ limited to bob means bob alone may use /apps/cold/ and alice may
+use the rest of /apps/. A route in routes, which lets in any user, never widens a
+list that covers the same path. A list that names a user the access file does
+not have, or is empty, is exit 78, as is a path without its leading slash. User
+names match exactly, with case.
 
 ## The login
 

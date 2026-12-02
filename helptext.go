@@ -559,10 +559,42 @@ or, from the command line:
 
 ## Which paths
 
-The access file's routes say which paths need a login. With no routes every
-path is protected. A route covers a whole directory name: /private covers
-/private and /private/x and not /privatefoo. The request path is cleaned
-before it is compared, so /public/../private/x is /private/x and is protected.
+The access file says which paths need a login. Its routes name them, and its
+route_users name them too and limit each to a list of users (see below). With
+neither, every path is protected, so a file that holds only users locks the whole
+site.
+
+Adding route_users to such a file changes that. With route_users and no routes
+only the paths in route_users need a login, and the rest of the site, the web
+root included, is open. Write routes = [ "/" ] as well to keep everything behind
+a login. When it starts {app_name} writes a line to its log, beginning access:,
+that says which paths need a login and which are limited to a list, or that every
+path needs a login; read it after you change the file.
+
+A route covers a whole directory name: /private covers /private and /private/x
+and not /privatefoo. The request path is cleaned before it is compared, so
+/public/../private/x is /private/x and is protected.
+
+## Limiting a path to some users
+
+route_users, a table in the access file, gives a path and the users who may use
+it. It is for a site where each application admits different people, as the
+applications behind Apache and Shibboleth do, with the web root left open. The
+access file example is in the ACCESS FILE topic of webaccess(1).
+
+A user who can log in but is not on the list of the path gets 403, not 401: the
+password was right, so the browser is not asked for it again. A wrong or missing
+password is always 401, so the answer does not say whether a user exists. The
+list covers everything {app_name} serves under the path: files, a proxied
+service and redirects. A refused request never reaches the service, and the log
+says who was refused and where.
+
+When two paths cover a request, the longer one decides: /apps/ limited to alice
+and /apps/cold/ limited to bob means bob alone may use /apps/cold/ and alice may
+use the rest of /apps/. A route in routes, which lets in any user, never widens a
+list that covers the same path. A list that names a user the access file does
+not have, or is empty, is exit 78, as is a path without its leading slash. User
+names match exactly, with case.
 
 ## The login
 
@@ -1062,16 +1094,20 @@ Remove a user and a route:
 
 # ACCESS CONTROL
 
-The web service protects the paths in the access file's routes with HTTP Basic
-authentication, and lets in the users that file lists. The service's
-configuration names the file with access_file, or with webserver's access verb;
-see the AUTHENTICATION topic of webserver(1).
+The web service protects the paths in the access file's routes and route_users
+with HTTP Basic authentication, and lets in the users that file lists. The
+service's configuration names the file with access_file, or with webserver's
+access verb; see the AUTHENTICATION topic of webserver(1).
 
 ## Routes
 
-With no routes every path is protected. A route covers a whole directory name,
-and the path is cleaned first: /private covers /private and /private/x and not
-/privatefoo, and /public/../private/x is /private/x.
+With neither routes nor route_users every path is protected. A route covers a
+whole directory name, and the path is cleaned first: /private covers /private
+and /private/x and not /privatefoo, and /public/../private/x is /private/x.
+
+If you add route_users to a file that has no routes, only the paths in
+route_users need a login from then on and the rest of the site is open. Write
+routes = [ "/" ] to keep everything protected.
 
 routes update writes a route with its leading and trailing slash (/private/).
 routes remove takes the route as it is written in the file, so give the
@@ -1085,6 +1121,20 @@ trailing slash.
 
 A route that overlaps one already there (/private/ and /private/docs/) is
 refused, and nothing is changed.
+
+## Users for a route
+
+route_users limits a path to a list of the users in the file: a user who can log
+in but is not on the list is refused with 403 (a wrong password is 401). It is
+how a site lets different people into different applications and leaves the web
+root open. There is no verb for it: edit the file, as in the ACCESS FILE topic.
+The longer path decides when two cover a request, and the web service refuses to
+start, with exit 78, if a list names a user that is not in the file or is empty.
+
+update keeps route_users when it sets a password. remove does not look at it, so
+removing a user that a list names leaves a file that does not load (exit 78, the
+message names the user and the path): edit route_users first, then remove the
+user.
 
 ## The realm
 
@@ -1106,7 +1156,15 @@ routes = [ "/private/", "/admin/" ]
 
 [access.alice]
 hash = "$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY"
+
+[access.bob]
+hash = "$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY"
+
+[route_users]
+"/admin/" = [ "alice" ]
 ~~~
+
+Here anyone in the file may use /private/, and only alice may use /admin/.
 
 ## Settings
 
@@ -1122,6 +1180,10 @@ encryption
 
 routes
 : the paths that need a login; see the ACCESS CONTROL topic
+
+[route_users]
+: a table from a path to the users who may use it; the others get 403. With no
+  routes, only these paths need a login; see the ACCESS CONTROL topic
 
 [access.NAME]
 : one table for each user, holding the hash of the password

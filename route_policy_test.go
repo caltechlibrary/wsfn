@@ -534,3 +534,36 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// TestRouteUsersAndTheAccessCommands checks what the help says about them:
+// setting a password and writing the file keep route_users, and removing a user
+// a list names leaves a file that does not load (exit 78, naming the user).
+func TestRouteUsersAndTheAccessCommands(t *testing.T) {
+	dir := t.TempDir()
+	for _, ext := range []string{"toml", "json"} {
+		p := filepath.Join(dir, "access."+ext)
+		a := usersAccess([]string{"/tms/"}, map[string][]string{"/cold/": {"alice", "bob"}}, "alice", "bob")
+		if err := a.DumpAccess(p); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := LoadAccess(p)
+		if err != nil {
+			t.Fatalf("%s: %v", ext, err)
+		}
+		loaded.UpdateAccess("alice", "another")
+		if err := loaded.DumpAccess(p); err != nil {
+			t.Fatal(err)
+		}
+		again, err := LoadAccess(p)
+		if err != nil || len(again.RouteUsers["/cold/"]) != 2 {
+			t.Errorf("%s: update lost route_users: %v %+v", ext, err, again)
+		}
+		again.RemoveAccess("bob")
+		if err := again.DumpAccess(p); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadAccess(p); err == nil || ExitCode(err) != 78 || !strings.Contains(err.Error(), "bob") {
+			t.Errorf("%s: removing a listed user should leave a file that fails to load (78) naming bob, got %v", ext, err)
+		}
+	}
+}

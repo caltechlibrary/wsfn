@@ -100,16 +100,20 @@ webaccess routes remove access.toml /private/
 
 # ACCESS CONTROL
 
-The web service protects the paths in the access file's routes with HTTP Basic
-authentication, and lets in the users that file lists. The service's
-configuration names the file with access_file, or with webserver's access verb;
-see the AUTHENTICATION topic of webserver(1).
+The web service protects the paths in the access file's routes and route_users
+with HTTP Basic authentication, and lets in the users that file lists. The
+service's configuration names the file with access_file, or with webserver's
+access verb; see the AUTHENTICATION topic of webserver(1).
 
 ## Routes
 
-With no routes every path is protected. A route covers a whole directory name,
-and the path is cleaned first: /private covers /private and /private/x and not
-/privatefoo, and /public/../private/x is /private/x.
+With neither routes nor route_users every path is protected. A route covers a
+whole directory name, and the path is cleaned first: /private covers /private
+and /private/x and not /privatefoo, and /public/../private/x is /private/x.
+
+If you add route_users to a file that has no routes, only the paths in
+route_users need a login from then on and the rest of the site is open. Write
+routes = [ "/" ] to keep everything protected.
 
 routes update writes a route with its leading and trailing slash (/private/).
 routes remove takes the route as it is written in the file, so give the
@@ -123,6 +127,20 @@ webaccess routes remove access.toml /private/
 
 A route that overlaps one already there (/private/ and /private/docs/) is
 refused, and nothing is changed.
+
+## Users for a route
+
+route_users limits a path to a list of the users in the file: a user who can log
+in but is not on the list is refused with 403 (a wrong password is 401). It is
+how a site lets different people into different applications and leaves the web
+root open. There is no verb for it: edit the file, as in the ACCESS FILE topic.
+The longer path decides when two cover a request, and the web service refuses to
+start, with exit 78, if a list names a user that is not in the file or is empty.
+
+update keeps route_users when it sets a password. remove does not look at it, so
+removing a user that a list names leaves a file that does not load (exit 78, the
+message names the user and the path): edit route_users first, then remove the
+user.
 
 ## The realm
 
@@ -144,7 +162,15 @@ routes = [ "/private/", "/admin/" ]
 
 [access.alice]
 hash = "$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY"
+
+[access.bob]
+hash = "$argon2id$v=19$m=47104,t=1,p=1$SALT$KEY"
+
+[route_users]
+"/admin/" = [ "alice" ]
 ~~~
+
+Here anyone in the file may use /private/, and only alice may use /admin/.
 
 ## Settings
 
@@ -160,6 +186,10 @@ encryption
 
 routes
 : the paths that need a login; see the ACCESS CONTROL topic
+
+[route_users]
+: a table from a path to the users who may use it; the others get 403. With no
+  routes, only these paths need a login; see the ACCESS CONTROL topic
 
 [access.NAME]
 : one table for each user, holding the hash of the password
