@@ -1097,6 +1097,13 @@ htdocs = "htdocs"
 #
 #remote_user_header = "X-Remote-User"
 
+#
+# Serve no files at all, for a server that only proxies and redirects. No
+# document root is needed, and htdocs is ignored. See "webserver help
+# static_website". Uncomment to use.
+#
+#no_static = true
+
 # Setting up standard http support
 [http]
 host = "localhost"

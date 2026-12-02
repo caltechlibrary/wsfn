@@ -52,6 +52,30 @@ the file inside (application/json, text/javascript), because the browser undoes
 the encoding and has to be told what it then has. Any other .gz file is a
 download and is left alone.
 
+## No static files
+
+no_static = true turns file serving off. It is for a server that only proxies
+and redirects, and for a program that embeds webserver and serves its own
+handlers, which must not publish its working directory by accident.
+
+~~~toml
+no_static = true
+
+[http]
+port = "8000"
+
+[reverse_proxy]
+"/api/" = "http://localhost:9000/"
+~~~
+
+With it no file is served and no document root is needed. A path that a reverse
+proxy route or a redirect does not take is 404, as JSON for a client that asks
+for it (see HTTP STATUS), including paths that start with a dot, which are not
+special when there are no files. Any htdocs setting is ignored. The ACME
+challenge files of certbot --webroot are files too, so they are not served
+either; see TLS AND CERTBOT. Without no_static an empty htdocs is the current
+directory, as before.
+
 # SEE ALSO
 
 webserver(1)

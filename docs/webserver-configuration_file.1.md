@@ -42,6 +42,9 @@ htdocs
 : the document root, a directory. A relative path is relative to the current
   directory. The default is the current directory.
 
+no_static
+: true serves no files at all; see the STATIC WEBSITE topic
+
 access_file
 : the access control file; see the AUTHENTICATION topic
 

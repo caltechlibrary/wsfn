@@ -197,7 +197,7 @@ func TestNoStaticServesNoFiles(t *testing.T) {
 		ReverseProxy: proxyRoute(t, "/api/", backend.URL+"/"),
 		Redirects:    map[string]string{"/old/": "/api/new"},
 	})
-	for _, target := range []string{"/private.txt", "/", "/index.html", "/../private.txt", "/.git/config"} {
+	for _, target := range []string{"/private.txt", "/", "/index.html", "/../private.txt", "/.git/config", "/.well-known/acme-challenge/abc"} {
 		if resp, body := get(t, base+target, nil, "", ""); resp.StatusCode != 404 || strings.Contains(body, "private") || strings.Contains(body, "home") {
 			t.Errorf("%s: expected 404, got %d %q", target, resp.StatusCode, body)
 		}
