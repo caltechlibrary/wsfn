@@ -204,6 +204,9 @@ redirects_csv
 [cors]
 : which origins may read what is served; see the CORS topic
 
+[cors_routes]
+: a CORS policy, or none, for a path; see the CORS topic
+
 [redirects]
 : paths to redirect; see the REDIRECTS topic
 
@@ -407,7 +410,9 @@ https://apps.library.caltech.edu.
 The [cors] section says which origins may read what {app_name} serves, and
 which methods and headers they may use. The policy is applied to everything
 {app_name} serves, including reverse proxied responses and 401 answers, and a
-preflight request is answered before a login is asked for.
+preflight request is answered before a login is asked for. A path can have a
+policy of its own, or none, with [cors_routes] (see Different rules for
+different paths below).
 
 ~~~toml
 [cors]
@@ -510,6 +515,38 @@ and does not pass it on. Every header the page will send has to be in headers.
 With allow_credentials = true the standard does not allow "*" for the origin,
 the methods, the headers or the exposed headers. Name them. {app_name} refuses
 to start with a policy that breaks this, and says which setting.
+
+## Different rules for different paths
+
+[cors_routes] gives a path its own policy. It is for a site where most of what
+is served may be read from anywhere and one part, an API for example, may not.
+
+~~~toml
+[cors]
+origins = [ "*" ]
+
+[cors_routes."/api/"]
+off = true
+
+[cors_routes."/app/"]
+origins = [ "https://app.example.org" ]
+methods = [ "GET", "POST", "OPTIONS" ]
+~~~
+
+An entry is a path and a policy with the settings of [cors] and the same
+checks, so it needs an origin. The request path is cleaned and compared with
+whole directory names, as for the access file's routes (/api and /api/ are the
+same place), and the longest path that covers the request decides. A path that
+no entry covers keeps the [cors] policy, or the default below when there is no
+[cors] section: an entry changes only its own path.
+
+off = true takes the place of the settings and sends no CORS headers for the
+path, so a page from another origin cannot read it, and a preflight request for
+it is not answered with an allow. It goes on to whatever serves the path. off
+takes no other setting and is refused in [cors] itself, where it would mean
+serving nothing to anyone: leave the section out for that. An entry applies to
+reverse proxied services and files alike. A path must start with a slash; an
+entry that cannot work is exit 78 when the configuration loads.
 
 ## Reverse proxy
 

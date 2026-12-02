@@ -567,3 +567,103 @@ func TestRouteUsersAndTheAccessCommands(t *testing.T) {
 		}
 	}
 }
+
+// ============================================================================
+// Gaps found by mutation (2026-12-02)
+// ============================================================================
+
+// TestRouteUsersPrefixWithoutASlash checks a route_users prefix written without
+// its trailing slash covers the directory and what is under it, and not a
+// directory that only starts with the same letters.
+func TestRouteUsersPrefixWithoutASlash(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"cold", "coldfoo"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+		os.WriteFile(filepath.Join(root, d, "x.txt"), []byte(d), 0o644)
+	}
+	base := runServer(t, &WebService{DocRoot: root, Access: usersAccess(nil, map[string][]string{"/cold": {"alice"}}, "alice", "bob")})
+	if got := status(t, base+"/cold/x.txt", "bob", "secret"); got != 403 {
+		t.Errorf("/cold/x.txt as bob: expected 403, got %d", got)
+	}
+	if got := status(t, base+"/cold/x.txt", "alice", "secret"); got != 200 {
+		t.Errorf("/cold/x.txt as alice: expected 200, got %d", got)
+	}
+	if got := status(t, base+"/coldfoo/x.txt", "", ""); got != 200 {
+		t.Errorf("/coldfoo/x.txt is not under /cold: expected 200, got %d", got)
+	}
+}
+
+// TestAccessStartupLogSaysEveryPathForRoutesSlash checks routes = ["/"] is
+// reported as every path needing a login, as it is.
+func TestAccessStartupLogSaysEveryPathForRoutesSlash(t *testing.T) {
+	var buf lockedBuffer
+	log.SetOutput(&buf)
+	defer log.SetOutput(os.Stderr)
+	runServer(t, &WebService{DocRoot: t.TempDir(), Access: usersAccess([]string{"/"}, map[string][]string{"/cold/": {"alice"}}, "alice")})
+	if got := buf.String(); !strings.Contains(got, "every path") {
+		t.Errorf("routes = [\"/\"] should be logged as every path needing a login, got:\n%s", got)
+	}
+}
+
+// TestCORSRoutesPrefixWithoutASlashAndDirtyPaths checks a cors_routes prefix
+// written without its trailing slash covers the directory and what is under it
+// and not a directory that only starts with the same letters, and that a path
+// is cleaned before it is compared, so /x/../api/ is /api/.
+func TestCORSRoutesPrefixWithoutASlashAndDirtyPaths(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"api", "apifoo"} {
+		os.MkdirAll(filepath.Join(root, d), 0o755)
+		os.WriteFile(filepath.Join(root, d, "x.txt"), []byte("x"), 0o644)
+	}
+	base := runServer(t, &WebService{DocRoot: root, CORSRoutes: map[string]*CORSPolicy{"/api": {Off: true}}})
+	other := "https://any.example.com"
+	if got := acao(t, base+"/api/x.txt", other); got != "" {
+		t.Errorf("/api/x.txt: expected no CORS headers, got %q", got)
+	}
+	if got := acao(t, base+"/apifoo/x.txt", other); got != "*" {
+		t.Errorf("/apifoo/x.txt is not under /api: expected the default, got %q", got)
+	}
+	// The first answer is what counts: the server redirects a dirty path to the
+	// clean one, and a client that follows it would see only the second answer.
+	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, target := range []string{"/x/../api/x.txt", "/./api/x.txt", "//api/x.txt"} {
+		req, _ := http.NewRequest("GET", base+target, nil)
+		req.Header.Set("Origin", other)
+		resp, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("%s: expected the /api rule to apply to the cleaned path, got %q", target, got)
+		}
+	}
+}
+
+// TestCORSRoutesOffTakesNoOtherSetting checks off = true with any other setting
+// is exit 78, each setting in turn, and off on the service's own [cors].
+func TestCORSRoutesOffTakesNoOtherSetting(t *testing.T) {
+	others := map[string]*CORSPolicy{
+		"origin":            {Off: true, Origin: "https://a.example.org"},
+		"origins":           {Off: true, Origins: []string{"*"}},
+		"methods":           {Off: true, Methods: []string{"GET"}},
+		"options":           {Off: true, Options: []string{"GET"}},
+		"headers":           {Off: true, Headers: []string{"Authorization"}},
+		"exposed headers":   {Off: true, ExposedHeaders: []string{"X-Id"}},
+		"allow credentials": {Off: true, AllowCredentials: true},
+		"max age":           {Off: true, MaxAge: 60},
+	}
+	for name, policy := range others {
+		if err := validateCORSRoutes(map[string]*CORSPolicy{"/api/": policy}); err == nil || ExitCode(err) != 78 {
+			t.Errorf("off with %s: expected 78, got %v", name, err)
+		}
+	}
+	if err := validateCORSRoutes(map[string]*CORSPolicy{"/api/": {Off: true}}); err != nil {
+		t.Errorf("off alone was refused: %v", err)
+	}
+	ws := &WebService{DocRoot: t.TempDir(), Http: &Service{Scheme: "http", Host: "127.0.0.1", Port: "0"},
+		CORS: &CORSPolicy{Off: true, Origins: []string{"*"}}}
+	if got := runOrTimeout(t, ws); got != 78 {
+		t.Errorf("off on [cors]: expected 78, got %d", got)
+	}
+}

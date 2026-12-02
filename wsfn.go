@@ -1126,6 +1126,13 @@ port = "8000"
 #max_age = 600
 
 #
+# CORS for one path: its own policy, or off = true for none (no CORS headers,
+# no preflight allowed). The longest path wins; the rest keeps [cors]. See
+# "webserver help cors". Uncomment to use.
+#[cors_routes."/api/"]
+#off = true
+
+#
 # File extensions and the content types they are sent with. The extension
 # may be written with or without its dot. See "webserver help content_types".
 #

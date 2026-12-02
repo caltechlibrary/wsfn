@@ -54,6 +54,9 @@ redirects_csv
 [cors]
 : which origins may read what is served; see the CORS topic
 
+[cors_routes]
+: a CORS policy, or none, for a path; see the CORS topic
+
 [redirects]
 : paths to redirect; see the REDIRECTS topic
 
