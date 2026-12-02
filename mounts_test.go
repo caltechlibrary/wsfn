@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -233,5 +234,85 @@ func TestNoStaticNeedsNoDocumentRoot(t *testing.T) {
 	ws := &WebService{DocRoot: filepath.Join(t.TempDir(), "does-not-exist"), Http: &Service{Scheme: "http", Host: "127.0.0.1", Port: "0"}}
 	if got := runOrTimeout(t, ws); got != 66 {
 		t.Errorf("a missing document root should be exit 66 without no_static, got %d", got)
+	}
+}
+
+// TestMountBeatsAProxyRouteAndTheLongerMountWins checks a mount wins over a
+// reverse proxy route for the same prefix, and of two mounts the longer prefix
+// answers.
+func TestMountBeatsAProxyRouteAndTheLongerMountWins(t *testing.T) {
+	backend, hits := countingBackend(t)
+	named := func(name string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, name) })
+	}
+	base := runServer(t, &WebService{
+		NoStatic:     true,
+		ReverseProxy: proxyRoute(t, "/api/", backend.URL+"/"),
+		Mounts: map[string]Mount{
+			"/api/":    {Handler: named("api")},
+			"/api/v2/": {Handler: named("v2")},
+		},
+	})
+	for path, want := range map[string]string{"/api/x": "api", "/api/v2/x": "v2", "/api/v2": "v2"} {
+		if _, body := get(t, base+path, nil, "", ""); body != want {
+			t.Errorf("%s: expected %q, got %q", path, want, body)
+		}
+	}
+	if *hits != 0 {
+		t.Errorf("the proxied backend was reached %d times; the mount should win", *hits)
+	}
+}
+
+// TestMountsAndABroadCORSRoute checks a cors_routes entry for "/" reaches a
+// mount that has no policy of its own, as DR-0011 says (a mount sends none only
+// when no entry covers it), and the mount's own policy still beats the entry.
+func TestMountsAndABroadCORSRoute(t *testing.T) {
+	base := runServer(t, &WebService{
+		NoStatic:   true,
+		CORSRoutes: map[string]*CORSPolicy{"/": {Origins: []string{"https://broad.example.org"}}},
+		Mounts: map[string]Mount{
+			"/plain/": {Handler: apiHandler()},
+			"/own/":   {Handler: apiHandler(), CORS: &CORSPolicy{Origins: []string{"https://own.example.org"}}},
+		},
+	})
+	for _, tt := range []struct{ path, origin, want string }{
+		{"/plain/x", "https://broad.example.org", "https://broad.example.org"},
+		{"/plain/x", "https://own.example.org", ""},
+		{"/own/x", "https://own.example.org", "https://own.example.org"},
+		{"/own/x", "https://broad.example.org", ""},
+	} {
+		if got := acao(t, base+tt.path, tt.origin); got != tt.want {
+			t.Errorf("%s from %s: expected %q, got %q", tt.path, tt.origin, tt.want, got)
+		}
+	}
+}
+
+// TestMountPreflight checks a preflight to a mount with a policy is answered by
+// the policy and does not reach the handler, and one to a mount with none goes
+// to the handler, which is the program's to answer.
+func TestMountPreflight(t *testing.T) {
+	var calls int32
+	counted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&calls, 1)
+		w.WriteHeader(http.StatusNoContent)
+	})
+	base := runServer(t, &WebService{
+		NoStatic: true,
+		Mounts: map[string]Mount{
+			"/open/":   {Handler: counted, CORS: &CORSPolicy{Origins: []string{"https://app.example.org"}, Methods: []string{"GET", "POST"}}},
+			"/closed/": {Handler: counted},
+		},
+	})
+	preflight := map[string]string{"Origin": "https://app.example.org", "Access-Control-Request-Method": "POST"}
+	resp := send(t, "OPTIONS", base+"/open/x", preflight)
+	if resp.Header.Get("Access-Control-Allow-Origin") != "https://app.example.org" || !strings.Contains(resp.Header.Get("Access-Control-Allow-Methods"), "POST") {
+		t.Errorf("the mount's policy did not answer its preflight: %v", resp.Header)
+	}
+	if atomic.LoadInt32(&calls) != 0 {
+		t.Errorf("a preflight answered by the policy reached the handler")
+	}
+	resp = send(t, "OPTIONS", base+"/closed/x", preflight)
+	if resp.Header.Get("Access-Control-Allow-Origin") != "" || atomic.LoadInt32(&calls) != 1 {
+		t.Errorf("a preflight to a mount with no policy should reach the handler and be allowed nothing: calls=%d %v", calls, resp.Header)
 	}
 }

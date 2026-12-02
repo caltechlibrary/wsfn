@@ -1783,6 +1783,9 @@ func (w *WebService) Run() error {
 	if err = validateCORSRoutes(w.CORSRoutes); err != nil {
 		return err
 	}
+	if err = validateMounts(w.Mounts); err != nil {
+		return err
+	}
 	if err = validateResponseHeaders(w.ResponseHeaders); err != nil {
 		return err
 	}
@@ -1845,6 +1848,11 @@ func (w *WebService) Run() error {
 		handler = w.ReverseProxy.ReverseProxyRouter(handler)
 	}
 	
+	// Mounted handlers of an embedding program win over a proxy route and a
+	// file of the same path, and sit behind authentication like the rest
+	// (wsfn/DR-0011).
+	handler = MountRouter(w.Mounts, handler)
+
 	// Add the redirects, behind authentication (a protected path stays
 	// protected) and in front of the proxy and the files.
 	if redirects.HasRedirectRoutes() {
@@ -1866,7 +1874,7 @@ func (w *WebService) Run() error {
 	if policy == nil {
 		policy = DefaultCORSPolicy()
 	}
-	handler = CORSRouter(policy, w.CORSRoutes, handler)
+	handler = CORSRouter(policy, w.CORSRoutes, w.Mounts, handler)
 
 	// Response headers by path prefix go on every response, an error or a
 	// preflight included (wsfn/DR-0011).

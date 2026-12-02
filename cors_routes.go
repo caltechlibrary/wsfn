@@ -40,13 +40,16 @@ func validateCORSRoutes(m map[string]*CORSPolicy) error {
 	return nil
 }
 
-// CORSRouter applies a CORS policy chosen by path: the cors_routes entry with
-// the longest prefix covering the request, and service for any path no entry
-// covers. An entry that is Off sends no CORS headers and answers no preflight
-// with an allow. With no entries it is service.Handler.
-func CORSRouter(service *CORSPolicy, routes map[string]*CORSPolicy, next http.Handler) http.Handler {
+// CORSRouter applies a CORS policy chosen by path (wsfn/DR-0011). For a path a
+// mount covers: the mount's own policy, else the cors_routes entry with the
+// longest prefix covering it, else none, whatever service says, because a
+// program's own handlers fail closed. For any other path: the cors_routes
+// entry with the longest prefix, else service. An entry that is Off sends no
+// CORS headers and answers no preflight with an allow. With no entries and no
+// mounts it is service.Handler.
+func CORSRouter(service *CORSPolicy, routes map[string]*CORSPolicy, mounts map[string]Mount, next http.Handler) http.Handler {
 	serviceHandler := service.Handler(next)
-	if len(routes) == 0 {
+	if len(routes) == 0 && len(mounts) == 0 {
 		return serviceHandler
 	}
 	type route struct {
@@ -65,13 +68,34 @@ func CORSRouter(service *CORSPolicy, routes map[string]*CORSPolicy, next http.Ha
 		table = append(table, route{prefix, handler})
 	}
 	sort.Slice(table, func(i, j int) bool { return len(table[i].prefix) > len(table[j].prefix) })
+	// The handler of each mount that has a policy of its own.
+	mountTab := mountTable(mounts)
+	ownPolicy := map[string]http.Handler{}
+	for _, entry := range mountTab {
+		if entry.CORS != nil {
+			ownPolicy[entry.prefix] = entry.CORS.Handler(next)
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cleaned := routePath(r.URL.Path)
+		mount, mounted := coveringMount(mountTab, r.URL.Path)
+		if mounted {
+			if handler, ok := ownPolicy[mount.prefix]; ok {
+				handler.ServeHTTP(w, r)
+				return
+			}
+		}
 		for _, rt := range table {
 			if strings.HasPrefix(cleaned, rt.prefix) {
 				rt.handler.ServeHTTP(w, r)
 				return
 			}
+		}
+		if mounted {
+			// A mount with no policy of its own and no entry covering it:
+			// no CORS headers, and the preflight is the handler's to answer.
+			next.ServeHTTP(w, r)
+			return
 		}
 		serviceHandler.ServeHTTP(w, r)
 	})
