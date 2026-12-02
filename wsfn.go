@@ -692,6 +692,11 @@ type CORSPolicy struct {
 	// MaxAge is how many seconds a browser may cache a preflight answer.
 	// Zero leaves the browser's own default (5 seconds).
 	MaxAge int `json:"max_age,omitempty" toml:"max_age,omitempty"`
+	// Off, for an entry of WebService.CORSRoutes, sends no CORS headers for
+	// that prefix and answers no preflight with an allow. It excludes every
+	// other field (wsfn/DR-0011).
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	Off bool `json:"off,omitempty" toml:"off,omitempty"`
 }
 
 //
@@ -724,6 +729,11 @@ type Access struct {
 	// Routes is a list of URL path prefixes covered by
 	// this Access control object.
 	Routes []string `json:"routes" toml:"routes"`
+	// RouteUsers maps a path prefix to the users who may use it (wsfn/DR-0011).
+	// A prefix here needs a login like one in Routes, and a valid login that is
+	// not on the list is 403. The longest prefix covering a path decides.
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	RouteUsers map[string][]string `json:"route_users,omitempty" toml:"route_users,omitempty"`
 
 	// olderLogged remembers the users already reported as having a hash made
 	// with older settings, so the log says it once for each.
@@ -1367,6 +1377,12 @@ type WebService struct {
 
 	// CORS describes the CORS policy for the web services
 	CORS *CORSPolicy `json:"cors,omitempty" toml:"cors,omitempty"`
+
+	// CORSRoutes maps a path prefix to the CORS policy for everything under
+	// it, the longest prefix winning; CORS is the default for the rest
+	// (wsfn/DR-0011).
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	CORSRoutes map[string]*CORSPolicy `json:"cors_routes,omitempty" toml:"cors_routes,omitempty"`
 
 	// ContentTypes describes a file extension mapped to a single
 	// MimeType.
