@@ -96,7 +96,7 @@ func TestRouteUsersAdmitOnlyListedUsers(t *testing.T) {
 // carries the challenge.
 func TestRouteUsersRefusalIs403WithoutAChallenge(t *testing.T) {
 	base := runServer(t, &WebService{DocRoot: t.TempDir(), Access: usersAccess(nil, map[string][]string{"/cold/": {"alice"}}, "alice", "bob")})
-	resp, body := get(t, base+"/cold/x", nil, "bob", "secret")
+	resp, body := get(t, base+"/cold/x", map[string]string{"Accept": "application/json"}, "bob", "secret")
 	if resp.StatusCode != 403 {
 		t.Fatalf("expected 403, got %d", resp.StatusCode)
 	}
@@ -111,6 +111,10 @@ func TestRouteUsersRefusalIs403WithoutAChallenge(t *testing.T) {
 	}
 	if strings.Contains(body, "bob") || strings.Contains(body, "alice") {
 		t.Errorf("the error body names a user: %q", body)
+	}
+	// A client that does not ask for JSON gets plain text, as for every error.
+	if _, plain := get(t, base+"/cold/x", nil, "bob", "secret"); strings.TrimSpace(plain) != "Forbidden" {
+		t.Errorf("expected the plain text Forbidden, got %q", plain)
 	}
 	resp, _ = get(t, base+"/cold/x", nil, "", "")
 	if resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") == "" {

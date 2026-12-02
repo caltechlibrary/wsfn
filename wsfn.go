@@ -832,7 +832,7 @@ func (a *Access) Validate() error {
 			return ConfigError(fmt.Errorf("access: the hash of user %q cannot be used: %w", user, err))
 		}
 	}
-	return nil
+	return a.validateRouteUsers()
 }
 
 // loadAccessTOML loads a TOML acces file.
@@ -978,13 +978,13 @@ func (a *Access) NeedsRehash(username string) bool {
 // matches a whole directory name: /private covers /private and /private/x and
 // not /privatefoo.
 func (a *Access) isAccessRoute(p string) bool {
-	if len(a.Routes) == 0 {
+	// No routes and no route_users: every path needs a login (wsfn/DR-0007).
+	// With route_users and no routes only the listed prefixes do, so a site
+	// can leave its root open and protect each application (wsfn/DR-0012).
+	if len(a.Routes) == 0 && len(a.RouteUsers) == 0 {
 		return true
 	}
-	cleaned := path.Clean("/" + p)
-	if cleaned != "/" {
-		cleaned += "/"
-	}
+	cleaned := routePath(p)
 	for _, route := range a.Routes {
 		if !strings.HasSuffix(route, "/") {
 			route += "/"
@@ -993,7 +993,8 @@ func (a *Access) isAccessRoute(p string) bool {
 			return true
 		}
 	}
-	return false
+	_, listed := a.routeUsersFor(p)
+	return listed
 }
 
 // GetUsername takes an Request object, inspects the headers
@@ -1021,23 +1022,9 @@ func (a *Access) Handler(next http.Handler) http.Handler {
 		})
 	}
 	return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
-		if a.isAccessRoute(req.URL.Path) {
-			res.Header().Set("WWW-Authenticate", basicChallenge(a.AuthName))
-			// Check to see if we've previously authenticated.
-			username, password, ok := req.BasicAuth()
-			if ok == false {
-				res.Header().Set("Cache-Control", "no-store")
-				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
-				return
-			}
-			if a.Login(username, password) == false {
-				res.Header().Set("Cache-Control", "no-store")
-				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
-				return
-			}
-			a.noteOlderHash(username)
+		if a.authorize(res, req) {
+			next.ServeHTTP(res, req)
 		}
-		next.ServeHTTP(res, req)
 	})
 }
 
@@ -1046,30 +1033,7 @@ func (a *Access) Handler(next http.Handler) http.Handler {
 // applies access contraints. If *Access is nil then
 // it just passes through to the next handler.
 func AccessHandler(next http.Handler, a *Access) http.Handler {
-	if a == nil {
-		return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(res, req)
-		})
-	}
-	return http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
-		if a.isAccessRoute(req.URL.Path) {
-			res.Header().Set("WWW-Authenticate", basicChallenge(a.AuthName))
-			// Check to see if we've previously authenticated.
-			username, password, ok := req.BasicAuth()
-			if ok == false {
-				res.Header().Set("Cache-Control", "no-store")
-				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
-				return
-			}
-			if a.Login(username, password) == false {
-				res.Header().Set("Cache-Control", "no-store")
-				sendError(res, req, http.StatusUnauthorized, "Unauthorized")
-				return
-			}
-			a.noteOlderHash(username)
-		}
-		next.ServeHTTP(res, req)
-	})
+	return a.Handler(next)
 }
 
 //
@@ -1764,6 +1728,7 @@ func (w *WebService) Run() error {
 	if err = w.Access.Validate(); err != nil {
 		return err
 	}
+	w.Access.logProtection()
 	redirects, err := w.redirectService()
 	if err != nil {
 		return err
