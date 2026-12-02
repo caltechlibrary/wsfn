@@ -1645,6 +1645,11 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 		Https       *Service           `toml:"https,omitempty"`
 		// For reverse proxy, we'll use a map that TOML can handle
 		ReverseProxy map[string]string `toml:"reverse_proxy,omitempty"`
+		// The settings of wsfn/DR-0011; a field not named here is dropped.
+		RemoteUserHeader string                       `toml:"remote_user_header,omitempty"`
+		ResponseHeaders  map[string]map[string]string `toml:"response_headers,omitempty"`
+		CORSRoutes       map[string]*CORSPolicy       `toml:"cors_routes,omitempty"`
+		NoStatic         bool                         `toml:"no_static,omitempty"`
 	}
 	
 	// Convert the WebService to the TOML-compatible version
@@ -1658,8 +1663,13 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 		Redirects:   ws.Redirects,
 		Http:        ws.Http,
 		Https:       ws.Https,
+
+		RemoteUserHeader: ws.RemoteUserHeader,
+		ResponseHeaders:  ws.ResponseHeaders,
+		CORSRoutes:       ws.CORSRoutes,
+		NoStatic:         ws.NoStatic,
 	}
-	
+
 	// Convert ReverseProxyService to map[string]string if it exists
 	if ws.ReverseProxy != nil && ws.ReverseProxy.HasReverseProxyRoutes() {
 		tomlWS.ReverseProxy = make(map[string]string)
@@ -1691,6 +1701,11 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 		Https       *Service           `json:"https,omitempty"`
 		// For reverse proxy, we'll use a map that JSON can handle
 		ReverseProxy map[string]string `json:"reverse_proxy,omitempty"`
+		// The settings of wsfn/DR-0011; a field not named here is dropped.
+		RemoteUserHeader string                       `json:"remote_user_header,omitempty"`
+		ResponseHeaders  map[string]map[string]string `json:"response_headers,omitempty"`
+		CORSRoutes       map[string]*CORSPolicy       `json:"cors_routes,omitempty"`
+		NoStatic         bool                         `json:"no_static,omitempty"`
 	}
 	
 	// Convert the WebService to the JSON-compatible version
@@ -1704,8 +1719,13 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 		Redirects:   ws.Redirects,
 		Http:        ws.Http,
 		Https:       ws.Https,
+
+		RemoteUserHeader: ws.RemoteUserHeader,
+		ResponseHeaders:  ws.ResponseHeaders,
+		CORSRoutes:       ws.CORSRoutes,
+		NoStatic:         ws.NoStatic,
 	}
-	
+
 	// Convert ReverseProxyService to map[string]string if it exists
 	if ws.ReverseProxy != nil && ws.ReverseProxy.HasReverseProxyRoutes() {
 		jsonWS.ReverseProxy = make(map[string]string)
