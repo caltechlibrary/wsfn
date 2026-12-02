@@ -1383,6 +1383,41 @@ type WebService struct {
 	// ReverseProxyService describes the path web paths that are sent
 	// to another proxied URL.
 	ReverseProxy *ReverseProxyService `json:"reverse_proxy,omitempty" toml:"reverse_proxy,omitempty"`
+
+	// RemoteUserHeader names a request header (e.g. "X-Remote-User") that a
+	// proxied backend receives set to the authenticated user, as Apache does
+	// with Shibboleth's REMOTE_USER. Empty (the default) leaves proxied
+	// requests alone. When set, a copy of the header sent by the client is
+	// always removed, so only wsfn can say who the user is.
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	RemoteUserHeader string `json:"remote_user_header,omitempty" toml:"remote_user_header,omitempty"`
+
+	// ResponseHeaders maps a path prefix to headers added to every response
+	// under it, whether wsfn serves a file, proxies or mounts a handler
+	// (Apache's Header always set in a Location). A longer prefix wins over a
+	// shorter one for the same header.
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	ResponseHeaders map[string]map[string]string `json:"response_headers,omitempty" toml:"response_headers,omitempty"`
+
+	// NoStatic turns static file serving off, so an empty DocRoot does not
+	// publish the working directory. For programs that embed wsfn and serve
+	// only their own handlers.
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	NoStatic bool `json:"no_static,omitempty" toml:"no_static,omitempty"`
+
+	// Mounts are application handlers by path prefix, set in Go by a program
+	// that embeds wsfn. They sit behind access control, next to the proxy.
+	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	Mounts map[string]Mount `json:"-" toml:"-"`
+}
+
+// Mount is an application handler for a path prefix. CORS is the policy for
+// that handler alone; nil means no CORS headers, whatever the policy for what
+// wsfn serves itself.
+// NOT YET IMPLEMENTED: tests only (2026-12-02).
+type Mount struct {
+	Handler http.Handler
+	CORS    *CORSPolicy
 }
 
 // Service holds the description needed to startup a service

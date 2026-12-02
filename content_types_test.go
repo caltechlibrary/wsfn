@@ -159,3 +159,24 @@ func TestGzippedAssets(t *testing.T) {
 		}
 	}
 }
+
+// TestModuleScriptsAreJavaScript checks .mjs and .js are sent as
+// text/javascript, which a browser requires to run an ES module
+// (https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules).
+// A configured [content_types] entry still wins.
+func TestModuleScriptsAreJavaScript(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"m.mjs", "s.js", "UP.MJS", "o.mjs"} {
+		os.WriteFile(filepath.Join(root, name), []byte("export const a = 1;"), 0o644)
+	}
+	base := runServer(t, &WebService{DocRoot: root, ContentTypes: map[string]string{".mjs": "application/javascript"}})
+	plain := runServer(t, &WebService{DocRoot: root})
+	for target, want := range map[string]string{"/m.mjs": "text/javascript", "/s.js": "text/javascript"} {
+		if resp, _ := get(t, plain+target, nil, "", ""); resp.Header.Get("Content-Type") != want {
+			t.Errorf("%s: expected %q, got %q", target, want, resp.Header.Get("Content-Type"))
+		}
+	}
+	if resp, _ := get(t, base+"/o.mjs", nil, "", ""); resp.Header.Get("Content-Type") != "application/javascript" {
+		t.Errorf("a configured type should win, got %q", resp.Header.Get("Content-Type"))
+	}
+}

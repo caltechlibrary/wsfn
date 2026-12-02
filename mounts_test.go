@@ -1,0 +1,180 @@
+package wsfn
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// These tests are the embedding API for a program such as datasetd: mounted
+// handlers, no static content, and CORS per mount (see the project note
+// 20261201-embedding-and-extensibility.md, gaps 1 to 3).
+
+func apiHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"path":%q}`, r.URL.Path)
+	})
+}
+
+// TestMountedHandlerIsReached checks a handler mounted at a prefix gets the
+// requests under it, with the path as the client sent it, and static files
+// are still served for everything else.
+func TestMountedHandlerIsReached(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "a.txt"), []byte("file"), 0o644)
+	base := runServer(t, &WebService{
+		DocRoot: root,
+		Mounts:  map[string]Mount{"/api/": {Handler: apiHandler()}},
+	})
+	resp, body := get(t, base+"/api/c/read", nil, "", "")
+	if resp.StatusCode != 200 || body != `{"path":"/api/c/read"}` {
+		t.Errorf("expected the mounted handler, got %d %q", resp.StatusCode, body)
+	}
+	if _, body := get(t, base+"/a.txt", nil, "", ""); body != "file" {
+		t.Errorf("expected the static file, got %q", body)
+	}
+}
+
+// TestMountedHandlerIsBehindAccessControl checks a mount is protected like any
+// other path: a login is asked for, and the handler is not reached without it.
+func TestMountedHandlerIsBehindAccessControl(t *testing.T) {
+	reached := false
+	base := runServer(t, &WebService{
+		DocRoot: t.TempDir(),
+		Access:  aliceAccess("/api/"),
+		Mounts: map[string]Mount{"/api/": {Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reached = true
+		})}},
+	})
+	if resp, _ := get(t, base+"/api/x", nil, "", ""); resp.StatusCode != 401 || reached {
+		t.Errorf("expected 401 and the handler not reached, got %d reached=%v", resp.StatusCode, reached)
+	}
+	if resp, _ := get(t, base+"/api/x", nil, "alice", "secret"); resp.StatusCode != 200 || !reached {
+		t.Errorf("expected 200 after a login, got %d reached=%v", resp.StatusCode, reached)
+	}
+	// The dirty path does not skip the login either.
+	reached = false
+	if resp, _ := get(t, base+"/x/../api/x", nil, "", ""); resp.StatusCode == 200 || reached {
+		t.Errorf("a dirty path reached the mount without a login (%d)", resp.StatusCode)
+	}
+}
+
+// TestMountedHandlerBeatsStaticFiles checks a mount wins over a file of the
+// same path, and the dot-path guard still applies to files only.
+func TestMountedHandlerBeatsStaticFiles(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "api"), 0o755)
+	os.WriteFile(filepath.Join(root, "api", "x"), []byte("file"), 0o644)
+	os.WriteFile(filepath.Join(root, ".secret"), []byte("hidden"), 0o644)
+	base := runServer(t, &WebService{DocRoot: root, Mounts: map[string]Mount{"/api/": {Handler: apiHandler()}}})
+	if _, body := get(t, base+"/api/x", nil, "", ""); body != `{"path":"/api/x"}` {
+		t.Errorf("expected the mount, got %q", body)
+	}
+	if resp, _ := get(t, base+"/.secret", nil, "", ""); resp.StatusCode == 200 {
+		t.Errorf("a dot file was served")
+	}
+}
+
+// TestNoStaticPublishesNothing checks an empty DocRoot with NoStatic does not
+// serve the working directory: the exposure a program with no htdocs must not
+// get. The mount still works.
+func TestNoStaticPublishesNothing(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "private.txt"), []byte("private"), 0o644)
+	t.Chdir(root)
+	base := runServer(t, &WebService{NoStatic: true, Mounts: map[string]Mount{"/api/": {Handler: apiHandler()}}})
+	for _, target := range []string{"/private.txt", "/", "/index.html", "/../private.txt"} {
+		if resp, body := get(t, base+target, nil, "", ""); resp.StatusCode != 404 || body == "private" {
+			t.Errorf("%s: expected 404, got %d %q", target, resp.StatusCode, body)
+		}
+	}
+	if resp, _ := get(t, base+"/api/x", nil, "", ""); resp.StatusCode != 200 {
+		t.Errorf("expected the mount to answer, got %d", resp.StatusCode)
+	}
+}
+
+// TestWithoutNoStaticTheDocRootIsStillServed pins the existing default: an
+// empty DocRoot is the working directory unless NoStatic is set.
+func TestWithoutNoStaticTheDocRootIsStillServed(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "here.txt"), []byte("here"), 0o644)
+	t.Chdir(root)
+	base := runServer(t, &WebService{})
+	if _, body := get(t, base+"/here.txt", nil, "", ""); body != "here" {
+		t.Errorf("expected the working directory to be served, got %q", body)
+	}
+}
+
+// TestMountCORSIsPerMount checks the service policy applies to what wsfn
+// serves itself and not to a mount; a mount carries its own policy or none.
+// None is the default, which keeps a JSON API unreadable from other origins.
+func TestMountCORSIsPerMount(t *testing.T) {
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, "app.js"), []byte("x"), 0o644)
+	base := runServer(t, &WebService{
+		DocRoot: root, // no [cors]: the default for files is any origin
+		Mounts: map[string]Mount{
+			"/api/":    {Handler: apiHandler()},                                                                  // none
+			"/public/": {Handler: apiHandler(), CORS: &CORSPolicy{Origins: []string{"https://app.example.org"}}}, // its own
+		},
+	})
+	origin := map[string]string{"Origin": "https://evil.example.com"}
+	if resp, _ := get(t, base+"/app.js", origin, "", ""); resp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("files should keep the service default, got %q", resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	if resp, _ := get(t, base+"/api/x", origin, "", ""); resp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("a mount with no policy sent CORS headers: %q", resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	if resp, _ := get(t, base+"/public/x", origin, "", ""); resp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("an origin the mount does not list was allowed: %q", resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+	ok := map[string]string{"Origin": "https://app.example.org"}
+	if resp, _ := get(t, base+"/public/x", ok, "", ""); resp.Header.Get("Access-Control-Allow-Origin") != "https://app.example.org" {
+		t.Errorf("the mount's own policy was not applied: %q", resp.Header.Get("Access-Control-Allow-Origin"))
+	}
+}
+
+// TestMountWithNoPolicyIgnoresAPreflight checks a preflight to a mount with no
+// policy is not answered with an allow: the API stays closed to other origins.
+func TestMountWithNoPolicyIgnoresAPreflight(t *testing.T) {
+	base := runServer(t, &WebService{DocRoot: t.TempDir(), Mounts: map[string]Mount{"/api/": {Handler: apiHandler()}}})
+	resp := send(t, "OPTIONS", base+"/api/x", map[string]string{
+		"Origin": "https://evil.example.com", "Access-Control-Request-Method": "POST",
+	})
+	if resp.Header.Get("Access-Control-Allow-Origin") != "" || resp.Header.Get("Access-Control-Allow-Methods") != "" {
+		t.Errorf("a preflight to a mount with no policy was allowed: %v", resp.Header)
+	}
+}
+
+// TestMountsAreValidated checks a prefix that is not a path, or a nil handler,
+// is a configuration error (78) at start.
+func TestMountsAreValidated(t *testing.T) {
+	bad := []map[string]Mount{
+		{"api": {Handler: apiHandler()}},                        // no leading slash
+		{"/api/": {}},                                           // no handler
+		{"": {Handler: apiHandler()}},                           // empty prefix
+		{"/api/": {Handler: apiHandler(), CORS: &CORSPolicy{}}}, // a policy with no origin (as for [cors])
+	}
+	for _, m := range bad {
+		ws := &WebService{NoStatic: true, Http: &Service{Scheme: "http", Host: "127.0.0.1", Port: "0"}, Mounts: m}
+		if got := runOrTimeout(t, ws); got != 78 {
+			t.Errorf("%v: expected 78, got %d", m, got)
+		}
+	}
+}
+
+// TestMountsAreHeldToResponseHeaders checks the per-prefix response headers
+// reach a mounted handler too.
+func TestMountsAreHeldToResponseHeaders(t *testing.T) {
+	base := runServer(t, &WebService{
+		NoStatic:        true,
+		Mounts:          map[string]Mount{"/api/": {Handler: apiHandler()}},
+		ResponseHeaders: map[string]map[string]string{"/api/": {"Cache-Control": "no-store"}},
+	})
+	if resp, _ := get(t, base+"/api/x", nil, "", ""); resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("expected the response header on a mount, got %q", resp.Header.Get("Cache-Control"))
+	}
+}
