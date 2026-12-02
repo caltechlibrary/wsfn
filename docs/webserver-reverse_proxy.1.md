@@ -1,6 +1,6 @@
-% webserver-reverse_proxy(1) webserver user manual | version 0.1.1 9058d90
+% webserver-reverse_proxy(1) webserver user manual | version 0.1.2 d103683
 % R. S. Doiel
-% 2026-12-01
+% 2026-12-02
 
 # NAME
 
