@@ -695,7 +695,6 @@ type CORSPolicy struct {
 	// Off, for an entry of WebService.CORSRoutes, sends no CORS headers for
 	// that prefix and answers no preflight with an allow. It excludes every
 	// other field (wsfn/DR-0011).
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
 	Off bool `json:"off,omitempty" toml:"off,omitempty"`
 }
 
@@ -732,7 +731,6 @@ type Access struct {
 	// RouteUsers maps a path prefix to the users who may use it (wsfn/DR-0011).
 	// A prefix here needs a login like one in Routes, and a valid login that is
 	// not on the list is 403. The longest prefix covering a path decides.
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
 	RouteUsers map[string][]string `json:"route_users,omitempty" toml:"route_users,omitempty"`
 
 	// olderLogged remembers the users already reported as having a hash made
@@ -1375,8 +1373,7 @@ type WebService struct {
 
 	// CORSRoutes maps a path prefix to the CORS policy for everything under
 	// it, the longest prefix winning; CORS is the default for the rest
-	// (wsfn/DR-0011).
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	// (wsfn/DR-0011). An entry with Off set sends no CORS headers.
 	CORSRoutes map[string]*CORSPolicy `json:"cors_routes,omitempty" toml:"cors_routes,omitempty"`
 
 	// ContentTypes describes a file extension mapped to a single
@@ -1399,33 +1396,34 @@ type WebService struct {
 	// proxied backend receives set to the authenticated user, as Apache does
 	// with Shibboleth's REMOTE_USER. Empty (the default) leaves proxied
 	// requests alone. When set, a copy of the header sent by the client is
-	// always removed, so only wsfn can say who the user is.
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	// always removed, so only wsfn can say who the user is (wsfn/DR-0011).
 	RemoteUserHeader string `json:"remote_user_header,omitempty" toml:"remote_user_header,omitempty"`
 
 	// ResponseHeaders maps a path prefix to headers added to every response
 	// under it, whether wsfn serves a file, proxies or mounts a handler
 	// (Apache's Header always set in a Location). A longer prefix wins over a
-	// shorter one for the same header.
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	// shorter one for the same header (wsfn/DR-0011).
 	ResponseHeaders map[string]map[string]string `json:"response_headers,omitempty" toml:"response_headers,omitempty"`
 
 	// NoStatic turns static file serving off, so an empty DocRoot does not
 	// publish the working directory. For programs that embed wsfn and serve
-	// only their own handlers.
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	// only their own handlers. With it set DocRoot is ignored and need not
+	// exist; a path that no proxy route, redirect or mount takes is 404
+	// (wsfn/DR-0011).
 	NoStatic bool `json:"no_static,omitempty" toml:"no_static,omitempty"`
 
 	// Mounts are application handlers by path prefix, set in Go by a program
-	// that embeds wsfn. They sit behind access control, next to the proxy.
-	// NOT YET IMPLEMENTED: tests only (2026-12-02).
+	// that embeds wsfn, so they have no form in a configuration file. They sit
+	// behind access control, win over a proxy route and a file of the same
+	// path, and get the request as the client sent it (wsfn/DR-0011).
 	Mounts map[string]Mount `json:"-" toml:"-"`
 }
 
-// Mount is an application handler for a path prefix. CORS is the policy for
-// that handler alone; nil means no CORS headers, whatever the policy for what
-// wsfn serves itself.
-// NOT YET IMPLEMENTED: tests only (2026-12-02).
+// Mount is an application handler for a path prefix (see WebService.Mounts).
+// CORS is the policy for that handler alone and beats a cors_routes entry; nil
+// means the cors_routes entry that covers the prefix, if any, and otherwise no
+// CORS headers at all, whatever the policy for what wsfn serves itself: an
+// embedding program's API fails closed.
 type Mount struct {
 	Handler http.Handler
 	CORS    *CORSPolicy

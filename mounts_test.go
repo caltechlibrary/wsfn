@@ -316,3 +316,25 @@ func TestMountPreflight(t *testing.T) {
 		t.Errorf("a preflight to a mount with no policy should reach the handler and be allowed nothing: calls=%d %v", calls, resp.Header)
 	}
 }
+
+// TestMountPrefixWithoutASlash checks a mount prefix written without its
+// trailing slash covers the directory and what is under it and not a directory
+// that only starts with the same letters, for the handler and for its CORS.
+func TestMountPrefixWithoutASlash(t *testing.T) {
+	base := runServer(t, &WebService{
+		NoStatic: true,
+		Mounts:   map[string]Mount{"/api": {Handler: apiHandler(), CORS: &CORSPolicy{Origins: []string{"https://app.example.org"}}}},
+	})
+	if _, body := get(t, base+"/api/x", nil, "", ""); body != `{"path":"/api/x"}` {
+		t.Errorf("/api/x: expected the mount, got %q", body)
+	}
+	if resp, _ := get(t, base+"/apifoo/x", nil, "", ""); resp.StatusCode != 404 {
+		t.Errorf("/apifoo/x is not under /api: expected 404, got %d", resp.StatusCode)
+	}
+	if got := acao(t, base+"/api/x", "https://app.example.org"); got != "https://app.example.org" {
+		t.Errorf("the mount's policy should cover /api/x, got %q", got)
+	}
+	if got := acao(t, base+"/apifoo/x", "https://app.example.org"); got != "*" {
+		t.Errorf("/apifoo/x is not mounted and keeps the service default, got %q", got)
+	}
+}
