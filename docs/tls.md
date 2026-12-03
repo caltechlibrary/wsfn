@@ -85,18 +85,29 @@ port = "443"
 
 To automatically redirect HTTP requests to HTTPS:
 
-Option 1: Use redirects
+Option 1: Set `redirect_to_https` in `[http]`
 
 ~~~toml
 [http]
+host = "0.0.0.0"
 port = "80"
+redirect_to_https = true
 
 [https]
+host = "0.0.0.0"
 port = "443"
-
-[redirects]
-"http://example.com/", "https://example.com/"
+cert_pem = "/etc/certs/cert.pem"
+key_pem = "/etc/certs/key.pem"
 ~~~
+
+The http service then answers every request with a 308 to the https service, with
+the path and query as sent (and without the port when it is 443). No login is asked
+for over http. The address is the https service's host and port, not the `Host`
+header; when the host is `0.0.0.0` or `::` the host of the request is used, if it is
+a plain host name or address, and anything else is a 400. The token files of an ACME
+challenge, directly in `/.well-known/acme-challenge/`, are not redirected, so
+`certbot --webroot` still works on port 80. It needs an `[https]` service and
+belongs in `[http]`: either mistake is exit 78. See `webserver help http_and_https`.
 
 Option 2: Use reverse proxy (nginx, Apache)
 

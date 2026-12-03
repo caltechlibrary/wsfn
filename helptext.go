@@ -1087,9 +1087,14 @@ A script can tell what went wrong from the number alone.
 78
 : configuration: a configuration file is present but wrong, or names a CORS
   policy, redirect, content type, host, port or realm that cannot work, or an
-  access file in the old format or with a retired encryption; https is set
+  access file in the old format or with a retired encryption; a key in the
+  configuration or access file that this program does not know (a misspelt
+  one); two route_users prefixes that are the same route; a redirects CSV
+  row that is wrong (one cell, an empty path or destination, a third cell
+  that is not a status, a path twice); a redirect_status path that is not a
+  redirect, or a status that is not 301, 302, 307 or 308; https is set
   without both cert_pem and key_pem, or the certificate and key are not a
-  valid pair
+  valid pair; redirect_to_https set outside [http] or with no [https]
 
 # HTTP STATUS
 
@@ -1104,13 +1109,23 @@ convention for web services).
 
 301
 : a directory requested without its trailing slash, or a configured redirect
+  (the default status of one)
+
+302, 307, 308
+: a configured redirect given that status (see REDIRECTS); 308 is also what
+  the http service answers when redirect_to_https is set
 
 304, 416
 : a conditional or range request answered by the file server
 
+400
+: with redirect_to_https and an https host of 0.0.0.0 or ::, a request whose
+  Host header is not a plain host name or address
+
 401
 : a protected route without a valid login. The WWW-Authenticate header names
-  the scheme and the response is never cached.
+  the scheme and the response is never cached, whatever Cache-Control the
+  configuration sets.
 
 403
 : a dot path such as .git/ or .htaccess. This is refused whoever asks;
@@ -1437,7 +1452,9 @@ A script can tell what went wrong from the number alone.
 : no permission: the operating system refused access to a file
 
 78
-: configuration: the access file is present but wrong, in the old format, or
-  names an encryption this program does not support
+: configuration: the access file is present but wrong, in the old format, has
+  a key this program does not know (a misspelt one), two route_users prefixes
+  that are the same route, or names an encryption this program does not
+  support
 `
 )

@@ -1,6 +1,6 @@
-% webserver-exit_status(1) webserver user manual | version 0.1.2 abe831e
+% webserver-exit_status(1) webserver user manual | version 0.1.3 7995cb6
 % R. S. Doiel
-% 2026-12-02
+% 2026-12-03
 
 # NAME
 
@@ -49,9 +49,14 @@ A script can tell what went wrong from the number alone.
 78
 : configuration: a configuration file is present but wrong, or names a CORS
   policy, redirect, content type, host, port or realm that cannot work, or an
-  access file in the old format or with a retired encryption; https is set
+  access file in the old format or with a retired encryption; a key in the
+  configuration or access file that this program does not know (a misspelt
+  one); two route_users prefixes that are the same route; a redirects CSV
+  row that is wrong (one cell, an empty path or destination, a third cell
+  that is not a status, a path twice); a redirect_status path that is not a
+  redirect, or a status that is not 301, 302, 307 or 308; https is set
   without both cert_pem and key_pem, or the certificate and key are not a
-  valid pair
+  valid pair; redirect_to_https set outside [http] or with no [https]
 
 # SEE ALSO
 

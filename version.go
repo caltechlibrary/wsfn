@@ -6,13 +6,13 @@ import (
 
 const (
     // Version number of release
-    Version = "0.1.2"
+    Version = "0.1.3"
 
     // ReleaseDate, the date version.go was generated
-    ReleaseDate = "2026-12-02"
+    ReleaseDate = "2026-12-03"
 
     // ReleaseHash, the Git hash when version.go was generated
-    ReleaseHash = "abe831e"
+    ReleaseHash = "7995cb6"
     LicenseText = `
 
 Copyright (c) 2023, Caltech

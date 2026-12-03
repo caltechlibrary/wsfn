@@ -1,6 +1,6 @@
-% webaccess(1) webaccess user manual | version 0.1.2 abe831e
+% webaccess(1) webaccess user manual | version 0.1.3 7995cb6
 % R. S. Doiel
-% 2026-12-02
+% 2026-12-03
 
 # NAME
 
@@ -295,6 +295,8 @@ A script can tell what went wrong from the number alone.
 : no permission: the operating system refused access to a file
 
 78
-: configuration: the access file is present but wrong, in the old format, or
-  names an encryption this program does not support
+: configuration: the access file is present but wrong, in the old format, has
+  a key this program does not know (a misspelt one), two route_users prefixes
+  that are the same route, or names an encryption this program does not
+  support
 

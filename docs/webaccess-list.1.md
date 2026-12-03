@@ -1,6 +1,6 @@
-% webaccess-list(1) webaccess user manual | version 0.1.2 abe831e
+% webaccess-list(1) webaccess user manual | version 0.1.3 7995cb6
 % R. S. Doiel
-% 2026-12-02
+% 2026-12-03
 
 # NAME
 

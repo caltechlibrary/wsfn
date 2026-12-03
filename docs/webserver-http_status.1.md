@@ -1,6 +1,6 @@
-% webserver-http_status(1) webserver user manual | version 0.1.2 abe831e
+% webserver-http_status(1) webserver user manual | version 0.1.3 7995cb6
 % R. S. Doiel
-% 2026-12-02
+% 2026-12-03
 
 # NAME
 
@@ -23,13 +23,23 @@ convention for web services).
 
 301
 : a directory requested without its trailing slash, or a configured redirect
+  (the default status of one)
+
+302, 307, 308
+: a configured redirect given that status (see REDIRECTS); 308 is also what
+  the http service answers when redirect_to_https is set
 
 304, 416
 : a conditional or range request answered by the file server
 
+400
+: with redirect_to_https and an https host of 0.0.0.0 or ::, a request whose
+  Host header is not a plain host name or address
+
 401
 : a protected route without a valid login. The WWW-Authenticate header names
-  the scheme and the response is never cached.
+  the scheme and the response is never cached, whatever Cache-Control the
+  configuration sets.
 
 403
 : a dot path such as .git/ or .htaccess. This is refused whoever asks;
