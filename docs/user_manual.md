@@ -1,27 +1,40 @@
-
 # User Manual
 
 - [Installation](../INSTALL.md)
 - Manual Pages
-  - [webaccess](webaccess.1.md)
   - [webserver](webserver.1.md)
-- Topics
-  - [Access Control](access-control.md)
-    - [Users](users.md)
-    - [Authentication](auth.md)
-    - [Access Configuration](config.md)
-  - [Web Service Config](config-file.md)
-    - [CORS](cors.md)
-    - [Encryption](encryption.md)
-      - [TLS](tls.md)
-    - [Markdown Web](markdown-web.md)
-    - [Redirects](redirects.md)
-    - [Reverse Proxy](reverse-proxy.md)
-    - [Static Websites](static-website.md)
-    - [Static Websites with an API](static-with-api.md)
+  - [webaccess](webaccess.1.md)
+- webserver topics
+  - Configuration
+    - [Configuration file](webserver-configuration_file.1.md)
+    - [Starting and the options](webserver-start.1.md)
+    - [Initializing a configuration](webserver-init.1.md)
+    - [Setting the URL](webserver-url.1.md)
+  - Serving
+    - [Static websites](webserver-static_website.1.md)
+    - [Document root](webserver-htdocs.1.md)
+    - [Markdown Web](webserver-markdown_web.1.md)
+    - [Content types](webserver-content_types.1.md)
+    - [Redirects](webserver-redirects.1.md), and the longer page, [Redirects](redirects.md)
+    - [Reverse proxy](webserver-reverse_proxy.1.md)
+    - [A static website with an API](static-with-api.md)
+  - Access and security
+    - [Authentication](webserver-authentication.1.md)
+    - [The access file](webserver-access.1.md)
+    - [CORS](webserver-cors.1.md)
+    - [Response headers](webserver-response_headers.1.md)
+    - [HTTP and HTTPS](webserver-http_and_https.1.md)
+    - [TLS and certbot](webserver-tls_and_certbot.1.md), and the longer page, [TLS](tls.md)
+    - [Certificate file](webserver-cert_pem.1.md) and [key file](webserver-key_pem.1.md)
+  - Reference
+    - [HTTP status](webserver-http_status.1.md)
+    - [Exit status](webserver-exit_status.1.md)
+- webaccess topics
+  - [Access control](webaccess-access_control.1.md)
+  - [The access file](webaccess-access_file.1.md)
+  - [Passwords](webaccess-passwords.1.md)
+  - [Routes](webaccess-routes.1.md)
+  - Users: [init](webaccess-init.1.md), [list](webaccess-list.1.md), [update](webaccess-update.1.md), [remove](webaccess-remove.1.md), [test](webaccess-test.1.md)
+  - [Exit status](webaccess-exit_status.1.md)
 - [Embedding in a Go program](embedding.md)
 - [Example TOML configuration](webservice.toml-example)
-
-
-
-
