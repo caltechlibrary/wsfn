@@ -77,6 +77,26 @@ func TestUnknownKeysInAnAccessFileNamedByAConfigurationAreRefused(t *testing.T) 
 	}
 }
 
+// TestJSONFilesStillRefuseTextAfterTheValue checks the strict JSON decoder
+// keeps what json.Unmarshal did: a file with anything after the value is not
+// read, so a second object pasted after the first (and so ignored) is an error.
+func TestJSONFilesStillRefuseTextAfterTheValue(t *testing.T) {
+	for _, src := range []string{
+		`{"htdocs": "."} {"htdocs": "/other"}`,
+		`{"htdocs": "."} garbage`,
+	} {
+		for name, load := range map[string]func(string) error{"configuration": loadWS, "access file": loadAF} {
+			file, text := "w.json", src
+			if name == "access file" {
+				file, text = "access.json", strings.ReplaceAll(src, `"htdocs"`, `"auth_type"`)
+			}
+			if err := load(writeConfig(t, file, text)); err == nil || ExitCode(err) != 78 {
+				t.Errorf("%s %q: expected a configuration error (78), got %v", name, text, err)
+			}
+		}
+	}
+}
+
 // TestOldFormatAccessFilesKeepTheirOwnMessage checks that the salt and key of
 // the old access file format are not reported as unknown keys: Validate says
 // which user, and to set each password again, in both formats and also when
