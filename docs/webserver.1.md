@@ -188,9 +188,11 @@ remote_user_header
 ## Mistakes
 
 A setting that cannot work is refused when the file is loaded: exit 78, with a
-message that names the file and the setting. A name webserver does not know is
-ignored without a word, so a misspelt setting does nothing; compare it with
-the template that init writes.
+message that names the file and the setting. So is a name webserver does not
+know, in a configuration file and in an access file: exit 78, naming every such
+key by its full path (access.route_user), so a misspelt setting never goes
+unnoticed. (A JSON file names only the first.) Compare the file with the
+template that init writes.
 
 # HTTP AND HTTPS
 

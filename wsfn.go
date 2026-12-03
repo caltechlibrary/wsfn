@@ -763,6 +763,13 @@ type Secrets struct {
 	// Earlier versions stored a salt and a key; a file in that format does not
 	// load, and each password is set again with webaccess update.
 	Hash string `json:"hash,omitempty" toml:"hash,omitempty"`
+
+	// Salt and Key are the old format. They are never used: they are named
+	// only so that a file in that format is read far enough for Validate to
+	// say to set each password again with webaccess update, instead of the
+	// unknown key check (wsfn/DR-0014) refusing it with a vaguer message.
+	Salt interface{} `json:"salt,omitempty" toml:"salt,omitempty"`
+	Key  interface{} `json:"key,omitempty" toml:"key,omitempty"`
 }
 
 // LoadAccess loads a TOML or JSON access file.
@@ -833,6 +840,44 @@ func (a *Access) Validate() error {
 	return a.validateRouteUsers()
 }
 
+// decodeTOMLStrict decodes a TOML file into v and refuses a key that v has no
+// field for (wsfn/DR-0014): a misspelled setting such as route_user for
+// route_users would otherwise be ignored without a word and leave a path open
+// that its author meant to protect. Every unknown key is named, by its full
+// path (access.route_user), so one pass fixes them all.
+func decodeTOMLStrict(name string, src []byte, v interface{}) error {
+	md, err := toml.Decode(string(src), v)
+	if err != nil {
+		return classifyLoad(fmt.Errorf("%s: %w", name, err))
+	}
+	if undecoded := md.Undecoded(); len(undecoded) > 0 {
+		keys := make([]string, 0, len(undecoded))
+		for _, k := range undecoded {
+			keys = append(keys, k.String())
+		}
+		return ConfigError(fmt.Errorf("%s: not a setting: %s (check the spelling; a key the program does not read is refused, not ignored)", name, strings.Join(keys, ", ")))
+	}
+	return nil
+}
+
+// decodeJSONStrict decodes a JSON file into v and refuses a key that v has no
+// field for (wsfn/DR-0014). The JSON decoder stops at the first such key. As
+// json.Unmarshal does, it also refuses text after the value.
+func decodeJSONStrict(name string, src []byte, v interface{}) error {
+	dec := json.NewDecoder(bytes.NewReader(src))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil {
+		if _, more := dec.Token(); more != io.EOF {
+			err = fmt.Errorf("invalid character after top-level value")
+		}
+	}
+	if err != nil {
+		return classifyLoad(fmt.Errorf("%s: %w", name, err))
+	}
+	return nil
+}
+
 // loadAccessTOML loads a TOML acces file.
 // and returns an Access struct and error.
 func loadAccessTOML(accessTOML string) (*Access, error) {
@@ -841,8 +886,8 @@ func loadAccessTOML(accessTOML string) (*Access, error) {
 	if err != nil {
 		return nil, classifyLoad(err)
 	}
-	if _, err := toml.Decode(string(src), &auth); err != nil {
-		return nil, classifyLoad(fmt.Errorf("%s: %w", accessTOML, err))
+	if err := decodeTOMLStrict(accessTOML, src, &auth); err != nil {
+		return nil, err
 	}
 	return auth, nil
 }
@@ -855,8 +900,8 @@ func loadAccessJSON(accessJSON string) (*Access, error) {
 	if err != nil {
 		return nil, classifyLoad(err)
 	}
-	if err := json.Unmarshal(src, &auth); err != nil {
-		return nil, classifyLoad(fmt.Errorf("%s: %w", accessJSON, err))
+	if err := decodeJSONStrict(accessJSON, src, &auth); err != nil {
+		return nil, err
 	}
 	return auth, nil
 }
@@ -1576,8 +1621,8 @@ func loadWebServiceTOML(setup string) (*WebService, error) {
 		return nil, classifyLoad(err)
 	}
 	w := new(WebService)
-	if _, err := toml.Decode(string(src), &w); err != nil {
-		return nil, classifyLoad(fmt.Errorf("%s: %w", setup, err))
+	if err := decodeTOMLStrict(setup, src, &w); err != nil {
+		return nil, err
 	}
 	if w.DocRoot == "" {
 		w.DocRoot = "."
@@ -1598,8 +1643,8 @@ func loadWebServiceJSON(setup string) (*WebService, error) {
 		return nil, classifyLoad(err)
 	}
 	w := new(WebService)
-	if err := json.Unmarshal(src, &w); err != nil {
-		return nil, classifyLoad(fmt.Errorf("%s: %w", setup, err))
+	if err := decodeJSONStrict(setup, src, &w); err != nil {
+		return nil, err
 	}
 	if w.DocRoot == "" {
 		w.DocRoot = "."
