@@ -25,7 +25,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"net/url"
 	"os"
 	"path"
@@ -65,7 +64,7 @@ func initWebService(args []string) error {
 			return err
 		}
 	}
-	if err = ioutil.WriteFile(fName, src, 0660); err != nil {
+	if err = os.WriteFile(fName, src, 0660); err != nil {
 		if os.IsPermission(err) {
 			return wsfn.NoPermissionError(err)
 		}

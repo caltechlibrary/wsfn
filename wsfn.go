@@ -26,7 +26,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"net"
 	"net/http"
@@ -882,7 +881,7 @@ func decodeJSONStrict(name string, src []byte, v interface{}) error {
 // and returns an Access struct and error.
 func loadAccessTOML(accessTOML string) (*Access, error) {
 	auth := new(Access)
-	src, err := ioutil.ReadFile(accessTOML)
+	src, err := os.ReadFile(accessTOML)
 	if err != nil {
 		return nil, classifyLoad(err)
 	}
@@ -896,7 +895,7 @@ func loadAccessTOML(accessTOML string) (*Access, error) {
 // and returns an Access struct and error.
 func loadAccessJSON(accessJSON string) (*Access, error) {
 	auth := new(Access)
-	src, err := ioutil.ReadFile(accessJSON)
+	src, err := os.ReadFile(accessJSON)
 	if err != nil {
 		return nil, classifyLoad(err)
 	}
@@ -925,7 +924,7 @@ func (a *Access) dumpAccessTOML(accessTOML string) error {
 	if err := tomlEncoder.Encode(a); err != nil {
 		return err
 	}
-	return classifyWrite(ioutil.WriteFile(accessTOML, buf.Bytes(), 0600))
+	return classifyWrite(os.WriteFile(accessTOML, buf.Bytes(), 0600))
 }
 
 // dumpAccessJSON writes an access.toml file.
@@ -934,7 +933,7 @@ func (a *Access) dumpAccessJSON(accessJSON string) error {
 	if err != nil {
 		return err
 	}
-	return classifyWrite(ioutil.WriteFile(accessJSON, src, 0600))
+	return classifyWrite(os.WriteFile(accessJSON, src, 0600))
 }
 
 // UpdateAccess hashes the password with a new salt, using the access file's
@@ -1622,7 +1621,7 @@ func LoadWebService(setup string) (*WebService, error) {
 
 // loadWebServiceTOML loads a *WebService from a TOML file.
 func loadWebServiceTOML(setup string) (*WebService, error) {
-	src, err := ioutil.ReadFile(setup)
+	src, err := os.ReadFile(setup)
 	if err != nil {
 		return nil, classifyLoad(err)
 	}
@@ -1644,7 +1643,7 @@ func loadWebServiceTOML(setup string) (*WebService, error) {
 
 // loadWebServiceJSON loads a *WebService from a JSON file.
 func loadWebServiceJSON(setup string) (*WebService, error) {
-	src, err := ioutil.ReadFile(setup)
+	src, err := os.ReadFile(setup)
 	if err != nil {
 		return nil, classifyLoad(err)
 	}
@@ -1742,7 +1741,7 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 	if err := tomlEncoder.Encode(tomlWS); err != nil {
 		return err
 	}
-	return classifyWrite(ioutil.WriteFile(fName, buf.Bytes(), 0600))
+	return classifyWrite(os.WriteFile(fName, buf.Bytes(), 0600))
 }
 
 // dumpWebServiceJSON writes a JSON file.
@@ -1797,7 +1796,7 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 	if err != nil {
 		return err
 	}
-	return classifyWrite(ioutil.WriteFile(fName, src, 0600))
+	return classifyWrite(os.WriteFile(fName, src, 0600))
 }
 
 // Run() starts a web service(s) described in the *WebService struct.
