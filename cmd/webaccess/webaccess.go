@@ -32,7 +32,7 @@ import (
 	"strings"
 
 	// X packages
-	"golang.org/x/crypto/ssh/terminal"
+	"golang.org/x/term"
 
 	// Caltech Library packages
 	"github.com/caltechlibrary/wsfn"
@@ -41,7 +41,7 @@ import (
 // readPassword reads a password from the terminal without echoing it. It is a
 // variable so tests can answer without a terminal.
 var readPassword = func() ([]byte, error) {
-	return terminal.ReadPassword(0)
+	return term.ReadPassword(0)
 }
 
 func initAccess(fName string) error {
