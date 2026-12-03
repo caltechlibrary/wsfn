@@ -308,19 +308,34 @@ func TestHeaderSettingsAreRefusedWhenTheFileLoads(t *testing.T) {
 	}
 }
 
-// TestResponseHeadersReplaceWhatAnErrorSets pins what the help says: a
-// configured Cache-Control replaces the no-store that wsfn sends with a 401,
-// and a prefix that sets none leaves no-store alone.
-func TestResponseHeadersReplaceWhatAnErrorSets(t *testing.T) {
+// TestNoStoreOnRefusalWinsOverConfiguredCacheControl pins wsfn/DR-0013: the
+// no-store that wsfn sends with a 401 or a 403 is never replaced by a
+// configured Cache-Control, so a refusal is never stored by a cache. The
+// configured value still applies to the answers that are not a refusal, and a
+// prefix that sets none leaves no-store alone.
+func TestNoStoreOnRefusalWinsOverConfiguredCacheControl(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "a"), 0o755)
+	os.WriteFile(filepath.Join(root, "a", "x.txt"), []byte("x"), 0o644)
 	base := runServer(t, &WebService{
-		DocRoot:         t.TempDir(),
-		Access:          aliceAccess("/a/", "/b/"),
+		DocRoot:         root,
+		Access:          usersAccess([]string{"/a/", "/b/"}, map[string][]string{"/a/": {"alice"}}, "alice", "bob"),
 		ResponseHeaders: map[string]map[string]string{"/a/": {"Cache-Control": "no-cache"}},
 	})
-	if resp, _ := get(t, base+"/a/x", nil, "", ""); resp.StatusCode != 401 || resp.Header.Get("Cache-Control") != "no-cache" {
-		t.Errorf("/a/: expected a 401 with the configured Cache-Control, got %d %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	tests := []struct {
+		name, path, user, pass string
+		status                 int
+		cacheControl           string
+	}{
+		{"401 under a configured prefix", "/a/x.txt", "", "", 401, "no-store"},
+		{"403 under a configured prefix", "/a/x.txt", "bob", "secret", 403, "no-store"},
+		{"200 under a configured prefix", "/a/x.txt", "alice", "secret", 200, "no-cache"},
+		{"401 under an unconfigured prefix", "/b/x", "", "", 401, "no-store"},
 	}
-	if resp, _ := get(t, base+"/b/x", nil, "", ""); resp.StatusCode != 401 || resp.Header.Get("Cache-Control") != "no-store" {
-		t.Errorf("/b/: expected a 401 with no-store, got %d %q", resp.StatusCode, resp.Header.Get("Cache-Control"))
+	for _, tt := range tests {
+		resp, _ := get(t, base+tt.path, nil, tt.user, tt.pass)
+		if resp.StatusCode != tt.status || resp.Header.Get("Cache-Control") != tt.cacheControl {
+			t.Errorf("%s: expected %d with Cache-Control %q, got %d %q", tt.name, tt.status, tt.cacheControl, resp.StatusCode, resp.Header.Get("Cache-Control"))
+		}
 	}
 }

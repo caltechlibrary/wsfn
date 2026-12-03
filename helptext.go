@@ -879,9 +879,9 @@ name may be written in any case.
 
 A configured header replaces a value of the same name instead of adding one,
 including one that a proxied service sent: the browser gets one Cache-Control,
-yours. It also replaces one that {app_name} itself sets on an error, such as the
-no-store sent with a 401, so set Cache-Control for a prefix only when that is
-what you want for its errors too.
+yours. The one exception is a refusal: a 401 or 403 that carries Cache-Control
+no-store keeps it, whatever Cache-Control the prefix sets, so a cache never
+stores a refusal. The configured value applies to every other answer.
 
 A header name is letters, digits and the usual token characters, and a value is
 printable ASCII (no line break), because both go in an HTTP header. Content-Length

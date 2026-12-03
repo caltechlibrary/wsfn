@@ -118,29 +118,39 @@ type headerWriter struct {
 	started bool
 }
 
-func (w *headerWriter) start() {
+// start sets the configured headers for a response with the status code. One
+// exception, wsfn/DR-0013: a 401 or a 403 that already carries Cache-Control
+// no-store keeps it, so a configured Cache-Control never lets a cache store a
+// refusal.
+func (w *headerWriter) start(code int) {
 	if w.started {
 		return
 	}
 	w.started = true
+	h := w.ResponseWriter.Header()
+	keepNoStore := (code == http.StatusUnauthorized || code == http.StatusForbidden) &&
+		strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-store")
 	for name, value := range w.headers {
-		w.ResponseWriter.Header().Set(name, value)
+		if keepNoStore && http.CanonicalHeaderKey(name) == "Cache-Control" {
+			continue
+		}
+		h.Set(name, value)
 	}
 }
 
 func (w *headerWriter) WriteHeader(code int) {
-	w.start()
+	w.start(code)
 	w.ResponseWriter.WriteHeader(code)
 }
 
 func (w *headerWriter) Write(b []byte) (int, error) {
-	w.start()
+	w.start(http.StatusOK)
 	return w.ResponseWriter.Write(b)
 }
 
 // Flush lets a streaming backend keep streaming.
 func (w *headerWriter) Flush() {
-	w.start()
+	w.start(http.StatusOK)
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
