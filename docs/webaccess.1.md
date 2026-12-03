@@ -109,7 +109,9 @@ access verb; see the AUTHENTICATION topic of webserver(1).
 
 With neither routes nor route_users every path is protected. A route covers a
 whole directory name, and the path is cleaned first: /private covers /private
-and /private/x and not /privatefoo, and /public/../private/x is /private/x.
+and /private/x and not /privatefoo, and /public/../private/x is /private/x. Case
+does not matter: /PRIVATE/x is covered too, so a system that does not tell A
+from a (macOS, Windows) cannot be used to get round a route.
 
 If you add route_users to a file that has no routes, only the paths in
 route_users need a login from then on and the rest of the site is open. Write

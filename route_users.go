@@ -11,14 +11,42 @@ import (
 // route_users table (wsfn/DR-0011) and how it changes which paths need a login
 // (wsfn/DR-0012).
 
+// accessPrefix is a route as it is compared with a path: with its trailing
+// slash and without the case of its letters. A route matches a path whatever
+// the case of either (wsfn/DR-0015): a file system that does not tell A from a
+// (macOS and Windows by default) finds private/x.txt for /PRIVATE/x.txt, so a
+// route that matched only the exact case would let that path in without a
+// login. On a file system that does tell them apart the cost is that /Private/
+// is protected too, which is the safe side. User names still match with case.
+func accessPrefix(route string) string {
+	if !strings.HasSuffix(route, "/") {
+		route += "/"
+	}
+	return strings.ToLower(route)
+}
+
+// accessPath is a request path as it is compared with accessPrefix: cleaned
+// (the file server cleans it after the login check) and in the same case.
+func accessPath(p string) string {
+	return strings.ToLower(routePath(p))
+}
+
 // validateRouteUsers checks the route_users table names users the access file
 // has: a typo would lock everyone out of a route (or, for an empty list, admit
-// nobody) without a word. A bad entry is a configuration error, exit 78.
+// nobody) without a word. Two prefixes that are the same route (they differ in
+// case or in a trailing slash) would leave the map order to say whose list
+// applies, so they are refused too. A bad entry is a configuration error, exit
+// 78.
 func (a *Access) validateRouteUsers() error {
+	seen := map[string]string{}
 	for _, prefix := range sortedKeys(a.RouteUsers) {
 		if !strings.HasPrefix(prefix, "/") {
 			return ConfigError(fmt.Errorf("access: route_users prefix %q must start with a slash", prefix))
 		}
+		if other, dup := seen[accessPrefix(prefix)]; dup {
+			return ConfigError(fmt.Errorf("access: route_users prefixes %q and %q are the same route (a route matches without regard to case, with or without its trailing slash): keep one", other, prefix))
+		}
+		seen[accessPrefix(prefix)] = prefix
 		list := a.RouteUsers[prefix]
 		if len(list) == 0 {
 			return ConfigError(fmt.Errorf("access: route_users %q is an empty list, which would admit nobody", prefix))
@@ -36,15 +64,13 @@ func (a *Access) validateRouteUsers() error {
 // route_users prefix covers it. The longest prefix decides, so a narrower list
 // replaces a wider one, and a routes entry (any user) never widens a list.
 func (a *Access) routeUsersFor(p string) ([]string, bool) {
-	cleaned := routePath(p)
+	cleaned := accessPath(p)
 	var (
 		users   []string
 		longest = -1
 	)
 	for prefix, list := range a.RouteUsers {
-		if !strings.HasSuffix(prefix, "/") {
-			prefix += "/"
-		}
+		prefix = accessPrefix(prefix)
 		if strings.HasPrefix(cleaned, prefix) && len(prefix) > longest {
 			users, longest = list, len(prefix)
 		}

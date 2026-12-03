@@ -598,7 +598,12 @@ path needs a login; read it after you change the file.
 
 A route covers a whole directory name: /private covers /private and /private/x
 and not /privatefoo. The request path is cleaned before it is compared, so
-/public/../private/x is /private/x and is protected.
+/public/../private/x is /private/x and is protected. Case does not matter:
+/PRIVATE/x is protected by /private too, on every system, because a file system
+that does not tell A from a (macOS and Windows) would serve private/x for it.
+Where it does tell them apart, /Private/ is protected as well, which is the safe
+side. This is for routes and route_users only; response_headers and cors_routes
+match with case.
 
 ## Limiting a path to some users
 
@@ -618,8 +623,9 @@ When two paths cover a request, the longer one decides: /apps/ limited to alice
 and /apps/cold/ limited to bob means bob alone may use /apps/cold/ and alice may
 use the rest of /apps/. A route in routes, which lets in any user, never widens a
 list that covers the same path. A list that names a user the access file does
-not have, or is empty, is exit 78, as is a path without its leading slash. User
-names match exactly, with case.
+not have, or is empty, is exit 78, as is a path without its leading slash, and
+so are two paths that are the same route (/cold/ and /Cold/, or /cold and
+/cold/). User names match exactly, with case.
 
 ## The login
 

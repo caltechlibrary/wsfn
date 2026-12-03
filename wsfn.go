@@ -1027,12 +1027,9 @@ func (a *Access) isAccessRoute(p string) bool {
 	if len(a.Routes) == 0 && len(a.RouteUsers) == 0 {
 		return true
 	}
-	cleaned := routePath(p)
+	cleaned := accessPath(p)
 	for _, route := range a.Routes {
-		if !strings.HasSuffix(route, "/") {
-			route += "/"
-		}
-		if strings.HasPrefix(cleaned, route) {
+		if strings.HasPrefix(cleaned, accessPrefix(route)) {
 			return true
 		}
 	}
