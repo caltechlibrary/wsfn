@@ -69,11 +69,11 @@ CORS at all. Four gaps, in order of importance:
 
 - [ ] Add a `content_signals` setting to the web service config. When set, serve `/robots.txt` with a `Content-signal:` line (`search`, `ai-input`, `ai-train`, optional `use`) added to the docroot's robots.txt, or generated if there is none. See https://developers.cloudflare.com/bots/additional-configurations/managed-robots-txt/ and https://contentsignals.org/ (the latter not yet read).
 - [ ] Verify the Markdown Web negotiation against a real BonBon, including a folder with `Content-Location` and the toc.opml arrows.
-- [ ] Regenerate `helptext.go` and the HTML pages so `markdown-web.md` is included (not done when it was written).
+- [x] Regenerate `helptext.go` and the HTML pages so the Markdown Web is included (done: the `markdown_web` topic, `docs/webserver-markdown_web.1.md`; the hand-written `markdown-web.md` was deleted in v0.1.3).
 
 ## GitHub
 
-- [x] issue #4 Add support for the Markdown Web (server side: text/markdown, Accept negotiation, `.well-known/toc.opml` and `bonbon.json`; see markdown-web.md). Awaiting commit and release; leave the issue open until then.
+- [x] issue #4 Add support for the Markdown Web (server side: text/markdown, Accept negotiation, `.well-known/toc.opml` and `bonbon.json`; see `webserver help markdown_web`). Awaiting commit and release; leave the issue open until then.
       See https://github.com/scripting/BonBon/tree/main/docs 
 
       This repo documents the Markdown Web and the BonBon browser. I would like to update the web server that is part of wsfn repository to support the Markdown Web.
