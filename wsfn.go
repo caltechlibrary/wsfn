@@ -1417,6 +1417,9 @@ type WebService struct {
 	// behind access control, win over a proxy route and a file of the same
 	// path, and get the request as the client sent it (wsfn/DR-0011).
 	Mounts map[string]Mount `json:"-" toml:"-"`
+
+	// running holds the servers Run started so Shutdown can stop them.
+	running serverSet
 }
 
 // Mount is an application handler for a path prefix (see WebService.Mounts).
@@ -1881,20 +1884,37 @@ func (w *WebService) Run() error {
 	// Add RequestLogger for request logging
 	handler = RequestLogger(handler)
 
-	// Run the configured services.
+	// Run the configured services. The servers are kept so Shutdown can stop
+	// them gracefully.
+	var httpServer, httpsServer *http.Server
 	switch {
 	case w.Http != nil && w.Https != nil:
-		// Run our http service in a go routine
-		go func() {
-			http.ListenAndServe(w.Http.Hostname(), handler)
-		}()
-		// Return our primary https service routine
-		return serveTLS(w.Https, handler)
+		httpServer = &http.Server{Addr: w.Http.Hostname(), Handler: handler}
+		if httpsServer, err = newTLSServer(w.Https, handler); err != nil {
+			return err
+		}
+		if !w.running.add(httpServer, httpsServer) {
+			return nil
+		}
+		// Run our http service in a go routine; as before, only the primary
+		// https service's error is returned.
+		go httpServer.ListenAndServe()
+		return serveResult(httpsServer.ListenAndServeTLS("", ""))
 	case w.Https != nil:
-		return serveTLS(w.Https, handler)
+		if httpsServer, err = newTLSServer(w.Https, handler); err != nil {
+			return err
+		}
+		if !w.running.add(httpsServer) {
+			return nil
+		}
+		return serveResult(httpsServer.ListenAndServeTLS("", ""))
 	case w.Http != nil:
-		return classifyListen(http.ListenAndServe(w.Http.Hostname(), handler))
+		httpServer = &http.Server{Addr: w.Http.Hostname(), Handler: handler}
 	default:
-		return classifyListen(http.ListenAndServe(":8000", handler))
+		httpServer = &http.Server{Addr: ":8000", Handler: handler}
 	}
+	if !w.running.add(httpServer) {
+		return nil
+	}
+	return serveResult(httpServer.ListenAndServe())
 }

@@ -102,24 +102,24 @@ func (r *certReloader) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certific
 	return r.cert, nil
 }
 
-// serveTLS serves handler over https for a service, presenting the certificate
-// in its files and picking up a renewed one without a restart.
+// newTLSServer builds the https server for a service, presenting the
+// certificate in its files and picking up a renewed one without a restart. The
+// caller runs it with ListenAndServeTLS("", "") and keeps it for Shutdown.
 //
 // @param s {*Service} the https service: its address, CertPEM and KeyPEM
 // @param handler {http.Handler} what to serve
-// @returns {error} an error that classifies as the exit codes do: 66 for a missing file, 78 for files that are not a pair, 75 for a port in use
+// @returns {*http.Server, error} the server, or an error that classifies as the exit codes do: 66 for a missing file, 78 for files that are not a pair
 // @example
 //
-//	err := serveTLS(ws.Https, handler)
-func serveTLS(s *Service, handler http.Handler) error {
+//	server, err := newTLSServer(ws.Https, handler)
+func newTLSServer(s *Service, handler http.Handler) (*http.Server, error) {
 	r, err := newCertReloader(s.CertPEM, s.KeyPEM)
 	if err != nil {
-		return classifyLoad(err)
+		return nil, classifyLoad(err)
 	}
-	server := &http.Server{
+	return &http.Server{
 		Addr:      s.Hostname(),
 		Handler:   handler,
 		TLSConfig: &tls.Config{GetCertificate: r.GetCertificate, MinVersion: tls.VersionTLS12},
-	}
-	return classifyListen(server.ListenAndServeTLS("", ""))
+	}, nil
 }

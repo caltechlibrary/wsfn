@@ -62,3 +62,27 @@ A mount is an `http.Handler` for a path prefix:
 Set `NoStatic` when the program serves no files. A bad mount (a prefix that does
 not start with a slash, no handler, a policy with no origin) is a configuration
 error, exit 78, when `Run` starts.
+
+## Stopping the service
+
+`Run` blocks until the service stops. To stop it without ending the process, call
+`Shutdown` with a context that says how long to wait:
+
+```go
+go func() {
+    <-sigs // SIGINT or SIGTERM from signal.Notify
+    ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+    defer cancel()
+    ws.Shutdown(ctx)
+}()
+err := ws.Run() // nil after a Shutdown
+// now close whatever the handlers were using
+```
+
+`Shutdown` stops listening on every configured service (http and https), then
+waits for the requests being answered to finish or for the context to end.
+`Run` returns nil after it, so the program does not have to know about
+`http.ErrServerClosed`. A `Shutdown` that arrives before `Run` is listening is
+remembered, and `Run` then returns without serving. A `WebService` is not
+meant to be run again after a `Shutdown`; build a new one (a program that
+reloads its settings on SIGHUP does that).
