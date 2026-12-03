@@ -117,11 +117,44 @@ type helpSection struct {
 	body  []string
 }
 
-// helpSections splits a manual into its "# HEADING" sections.
+// helpFence reports whether line is a Markdown code fence, three or more
+// backticks or tildes (after at most three spaces), and returns the fence
+// character and how many there are.
+func helpFence(line string) (char byte, n int) {
+	line = strings.TrimLeft(line, " ")
+	if len(line) < 3 || (line[0] != '`' && line[0] != '~') {
+		return 0, 0
+	}
+	for n < len(line) && line[n] == line[0] {
+		n++
+	}
+	if n < 3 {
+		return 0, 0
+	}
+	return line[0], n
+}
+
+// helpSections splits a manual into its "# HEADING" sections. A "# " line inside
+// a fenced code block is not a heading but a comment of the example (a shell or
+// CSV comment), so it stays in its section; a fence is closed by one of the same
+// character at least as long and nothing else on the line, and one that is never
+// closed holds the rest of the manual, as in Markdown.
 func helpSections(manual string) []helpSection {
-	var sections []helpSection
+	var (
+		sections  []helpSection
+		fenceChar byte
+		fenceLen  int
+	)
 	for _, line := range strings.Split(manual, "\n") {
-		if strings.HasPrefix(line, "# ") {
+		if char, n := helpFence(line); n > 0 {
+			switch {
+			case fenceChar == 0:
+				fenceChar, fenceLen = char, n
+			case char == fenceChar && n >= fenceLen && strings.Trim(strings.TrimSpace(line), string(char)) == "":
+				fenceChar, fenceLen = 0, 0
+			}
+		}
+		if fenceChar == 0 && strings.HasPrefix(line, "# ") {
 			sections = append(sections, helpSection{title: strings.TrimSpace(line[2:])})
 			continue
 		}

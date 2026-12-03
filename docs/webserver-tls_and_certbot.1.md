@@ -67,6 +67,33 @@ certbot's documentation for where hooks go on your system):
 
 ~~~bash
 #!/bin/sh
+# certbot sets RENEWED_LINEAGE to the live directory of the renewed certificate
+install -o webserver -m 600 "$RENEWED_LINEAGE/privkey.pem"   /etc/webserver/privkey.pem
+install -o webserver -m 600 "$RENEWED_LINEAGE/fullchain.pem" /etc/webserver/fullchain.pem
+~~~
+
+and name /etc/webserver/ in cert_pem and key_pem. webserver picks the new
+pair up when it is complete; it does not need to be restarted.
+
+### Getting a certificate with webserver running
+
+certbot --webroot puts a token file in /.well-known/acme-challenge/ under the
+document root, and Let's Encrypt fetches it over http on port 80. webserver
+serves it: a file directly in /.well-known/acme-challenge/ at the top of the
+site, named with letters, digits, - and _ only. Nothing else in .well-known is
+served, and the directory is not listed. The service has to answer on port 80
+for the validation.
+
+~~~bash
+certbot certonly --webroot -w /www/htdocs -d example.org
+~~~
+
+certbot's own documentation says how to test a renewal without making one.
+
+## Not provided
+
+webserver does not get certificates itself. It redirects http to https only
+when redirect_to_https is set in [http] (see HTTP AND HTTPS).
 
 # SEE ALSO
 

@@ -31,6 +31,26 @@ one. A line that is not exactly two fields is an error that names the file and
 the line.
 
 ~~~csv
+# old path, new path
+/old/,/new/
+a.html,b.html
+~~~
+
+## How a path is matched
+
+A redirect matches the start of the path: /old/ covers /old/page, and
+/old/page?x=1 goes to /new/page?x=1, with the query kept. A trailing slash is
+kept: /old/ goes to /new/. A path that is in both the CSV file and the table
+takes the table's destination. Redirects are applied after the login and in
+front of the reverse proxy and the files.
+
+## Rules
+
+Both paths start with a single slash, are printable ASCII (percent-encode
+anything else) and are on this server: a destination of //host/ or
+https://example.org/ is refused, so a redirect cannot send a browser to another
+site. Two paths may not overlap (/a/ and /a/b/). A redirect that cannot work is
+exit 78 when the configuration loads; a CSV file that is not there is exit 66.
 
 # SEE ALSO
 
