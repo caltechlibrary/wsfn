@@ -22,7 +22,6 @@ package wsfn
 import (
 	"crypto/tls"
 	"bytes"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -256,6 +255,8 @@ func MarkdownWebRouter(fs http.FileSystem, next http.Handler) http.Handler {
 type RedirectService struct {
 	// Our map of redirect prefix to target replacement routes
 	routes map[string]string
+	// The status of the redirects that are not a 301 (wsfn/DR-0017)
+	status map[string]int
 }
 
 // HasRedirectRoutes returns true if redirects have been defined,
@@ -280,47 +281,12 @@ func (r *RedirectService) Route(key string) (string, bool) {
 }
 
 // LoadRedirects reads a CSV file of redirects and returns
-// a map[string]string of from/to static rediects.
+// a map[string]string of from/to static rediects. The columns are the path,
+// where it goes and an optional status; LoadRedirectsWithStatus returns the
+// statuses too (wsfn/DR-0017).
 func LoadRedirects(fName string) (map[string]string, error) {
-	src, err := os.ReadFile(fName)
-	if err != nil {
-		return nil, classifyLoad(err)
-	}
-	r := csv.NewReader(bytes.NewReader(src))
-	// Allow support for comment rows
-	r.Comment = '#'
-	// We count the fields ourselves so the error can name the line.
-	r.FieldsPerRecord = -1
-	// Make a redirect map[string]string
-	rmap := map[string]string{}
-	for {
-		row, err := r.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, ConfigError(fmt.Errorf("%s: %w", fName, err))
-		}
-		if len(row) != 2 {
-			line, _ := r.FieldPos(0)
-			return nil, ConfigError(fmt.Errorf("%s: line %d: expected two fields, a path and where it goes, got %d", fName, line, len(row)))
-		}
-		// Define direct here.
-		target := ""
-		destination := ""
-		if strings.HasPrefix(row[0], "/") {
-			target = row[0]
-		} else {
-			target = "/" + row[0]
-		}
-		if strings.HasPrefix(row[1], "/") {
-			destination = row[1]
-		} else {
-			destination = "/" + row[1]
-		}
-		rmap[target] = destination
-	}
-	return rmap, nil
+	dests, _, err := LoadRedirectsWithStatus(fName)
+	return dests, err
 }
 
 
@@ -385,20 +351,8 @@ func (r *RedirectService) AddRedirectRoute(target, destination string) error {
 // when both name the same path. It returns an error of class ExitConfig when
 // a redirect cannot work and ExitNoInput when the file is not there.
 func (w *WebService) redirectService() (*RedirectService, error) {
-	merged := map[string]string{}
-	if w.RedirectsCSV != "" {
-		m, err := LoadRedirects(w.RedirectsCSV)
-		if err != nil {
-			return nil, err
-		}
-		for k, v := range m {
-			merged[k] = v
-		}
-	}
-	for k, v := range w.Redirects {
-		merged[k] = v
-	}
-	return MakeRedirectService(merged)
+	svc, _, err := w.buildRedirects()
+	return svc, err
 }
 
 // RedirectRouter handles redirect requests before passing on to the
@@ -422,7 +376,7 @@ func (r *RedirectService) RedirectRouter(next http.Handler) http.Handler {
 				u.Path, u.RawPath = dest, ""
 				log.Printf("Redirecting %q to %q", req.URL.String(), u.String())
 				// Send our redirect on its way!
-				http.Redirect(w, req, u.String(), http.StatusMovedPermanently)
+				http.Redirect(w, req, u.String(), r.Status(target))
 				return
 			}
 		}
@@ -1124,8 +1078,10 @@ htdocs = "htdocs"
 #access_file = "access.toml"
 
 #
-# Redirects in a CSV file, one "path,destination" row each. Both are paths
-# on this server. See "webserver help redirects". Uncomment to use.
+# Redirects in a CSV file, one "path,destination,status,notes" row each: the
+# path and where it goes, both paths on this server, then an optional status
+# (301, 302, 307 or 308) and notes that are never read. See "webserver help
+# redirects". Uncomment to use.
 #
 #redirects_csv = "redirects.csv"
 
@@ -1190,12 +1146,17 @@ port = "8000"
 #".toml" = "text/plain; charset=utf-8"
 
 #
-# Redirects (301): a path on this server and where it goes, also a path on
-# this server. See "webserver help redirects".
+# Redirects (301 unless a status is set below): a path on this server and where
+# it goes, also a path on this server. See "webserver help redirects".
 #
 # Uncomment to use.
 #[redirects]
 #"/bad-path/" = "/good-path/"
+#
+# The status of a redirect above, or of a row of the CSV file: 301 (the
+# default), 302, 307 or 308. The path must be a redirect's.
+#[redirect_status]
+#"/bad-path/" = 307
 
 #
 # Reverse proxy: a path and the service it is forwarded to.
@@ -1430,6 +1391,11 @@ type WebService struct {
 	// Redirects describes a target path to destination path.
 	// Normally this is populated by a redirects.csv file.
 	Redirects map[string]string `json:"redirects,omitempty" toml:"redirects,omitempty"`
+
+	// RedirectStatus maps the path of a redirect, from Redirects or from the
+	// CSV file, to the status it is sent with: 301 (the default), 302, 307 or
+	// 308 (wsfn/DR-0017).
+	RedirectStatus map[string]int `json:"redirect_status,omitempty" toml:"redirect_status,omitempty"`
 
 	// ReverseProxyService describes the path web paths that are sent
 	// to another proxied URL.
@@ -1708,6 +1674,8 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 		ResponseHeaders  map[string]map[string]string `toml:"response_headers,omitempty"`
 		CORSRoutes       map[string]*CORSPolicy       `toml:"cors_routes,omitempty"`
 		NoStatic         bool                         `toml:"no_static,omitempty"`
+		// wsfn/DR-0017
+		RedirectStatus map[string]int `toml:"redirect_status,omitempty"`
 	}
 	
 	// Convert the WebService to the TOML-compatible version
@@ -1726,6 +1694,7 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 		ResponseHeaders:  ws.ResponseHeaders,
 		CORSRoutes:       ws.CORSRoutes,
 		NoStatic:         ws.NoStatic,
+		RedirectStatus:   ws.RedirectStatus,
 	}
 
 	// Convert ReverseProxyService to map[string]string if it exists
@@ -1764,6 +1733,8 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 		ResponseHeaders  map[string]map[string]string `json:"response_headers,omitempty"`
 		CORSRoutes       map[string]*CORSPolicy       `json:"cors_routes,omitempty"`
 		NoStatic         bool                         `json:"no_static,omitempty"`
+		// wsfn/DR-0017
+		RedirectStatus map[string]int `json:"redirect_status,omitempty"`
 	}
 	
 	// Convert the WebService to the JSON-compatible version
@@ -1782,6 +1753,7 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 		ResponseHeaders:  ws.ResponseHeaders,
 		CORSRoutes:       ws.CORSRoutes,
 		NoStatic:         ws.NoStatic,
+		RedirectStatus:   ws.RedirectStatus,
 	}
 
 	// Convert ReverseProxyService to map[string]string if it exists
@@ -1824,9 +1796,14 @@ func (w *WebService) Run() error {
 		return err
 	}
 	w.Access.logProtection()
-	redirects, err := w.redirectService()
+	// A path in both redirects_csv and [redirects] is warned about here, once,
+	// and not where the configuration is only being checked (wsfn/DR-0017).
+	redirects, collisions, err := w.buildRedirects()
 	if err != nil {
 		return err
+	}
+	for _, c := range collisions {
+		log.Print(c)
 	}
 	if err = validateContentTypes(w.ContentTypes); err != nil {
 		return err

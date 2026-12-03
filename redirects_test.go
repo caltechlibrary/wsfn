@@ -85,7 +85,8 @@ func TestRedirectRouter(t *testing.T) {
 }
 
 // TestLoadRedirects checks the CSV file: comments, paths without a leading
-// slash, and a row that is not two fields is an error that names the line.
+// slash, and a row with one field is an error that names the line. A third
+// column is a status and more are notes (wsfn/DR-0017, redirect_status_test.go).
 func TestLoadRedirects(t *testing.T) {
 	dir := t.TempDir()
 	ok := writeTemp(t, dir, "ok.csv", "# comment\n/old/,/new/\nelsewhere/,/there/\n\"/a.html\",\"/b.html\"\n")
@@ -94,7 +95,6 @@ func TestLoadRedirects(t *testing.T) {
 		t.Errorf("expected three redirects, got %v (%v)", m, err)
 	}
 	for name, body := range map[string]string{
-		"three fields":    "/old/,/new/,301\n",
 		"one field":       "/old/\n",
 		"a bad row among": "/a/,/b/\n/c/\n",
 		"bad quoting":     "\"/old/,/new/\n",
