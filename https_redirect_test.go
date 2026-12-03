@@ -93,7 +93,7 @@ func TestRedirectToHTTPSUsesTheHostHeaderOnlyForAWildcardHost(t *testing.T) {
 				t.Errorf("%s, Host %q: expected 308 to %q, got %d %q", wildcard, host, want, rec.Code, rec.Header().Get("Location"))
 			}
 		}
-		for _, host := range []string{"", "evil.com/x", "a b", "user@evil.com", "evil.com\\x", "evil.com?x", "evil.com#x", "-", "a..b", "[not-an-address]", "evil.com:80:80", "ev\til.com"} {
+		for _, host := range []string{"", "evil.com/x", "a b", "user@evil.com", "evil.com\\x", "evil.com?x", "evil.com#x", "-", "a..b", "[not-an-address]", "[2001:db8::1]8080", "[192.0.2.1]", "evil.com:80:80", "ev\til.com"} {
 			rec, reached := redirectAnswer(t, https, "GET", "/x", host)
 			if rec.Code != 400 || rec.Header().Get("Location") != "" || reached != 0 {
 				t.Errorf("%s, Host %q: expected 400 and no redirect, got %d %q", wildcard, host, rec.Code, rec.Header().Get("Location"))
