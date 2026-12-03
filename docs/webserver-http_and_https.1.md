@@ -55,7 +55,41 @@ webserver start http://localhost:8080
 webserver url webserver.toml https://example.org
 ~~~
 
-There is no automatic redirect from http to https.
+## Redirecting http to https
+
+redirect_to_https, set in [http], makes the http service answer every request
+with a redirect to the https service. It needs an [https] service to go to, and
+belongs in [http]: either mistake is exit 78 when the file loads.
+
+~~~toml
+[http]
+host = "0.0.0.0"
+port = "80"
+redirect_to_https = true
+
+[https]
+host = "0.0.0.0"
+port = "443"
+cert_pem = "fullchain.pem"
+key_pem = "privkey.pem"
+~~~
+
+The answer is 308, so a POST stays a POST, with the path and the query as they
+were sent: http://example.org/a?b=1 goes to https://example.org/a?b=1. The port
+is left out when it is 443. No login is asked for over http, whatever the access
+file says, because the redirect comes first.
+
+The address is the https service's host and port, not the Host header of the
+request, which the client chooses. When the https host is 0.0.0.0 or ::, as in
+the example, it is no address a browser can go to; then the host of the request
+is used, with the port of the https service, if it is a plain host name or IP
+address. Anything else in the Host header is a 400. Without the setting there is
+no redirect.
+
+One thing is not redirected: the token file of an ACME challenge, directly in
+/.well-known/acme-challenge/, so certbot --webroot still works on port 80 (see
+TLS AND CERTBOT). It is served as for any request, so a login that protects the
+whole site protects it too; leave that path out of routes.
 
 # SEE ALSO
 

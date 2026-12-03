@@ -1148,6 +1148,8 @@ htdocs = "htdocs"
 [http]
 host = "localhost"
 port = "8000"
+# With an [https] service, send every http request to it (308)
+#redirect_to_https = true
 
 # Setting up HTTPS scheme support, uncomment for https support
 #[https]
@@ -1488,6 +1490,10 @@ type Service struct {
 	CertPEM string `json:"cert_pem,omitempty" toml:"cert_pem,omitempty"`
 	// KeyPEM describes the location of the key.pem used for TLS support
 	KeyPEM string `json:"key_pem,omitempty" toml:"key_pem,omitempty"`
+	// RedirectToHTTPS, set on the http service only, makes it answer every
+	// request with a redirect to the https service, except the token files of
+	// an ACME challenge (wsfn/DR-0016). It needs an https service.
+	RedirectToHTTPS bool `json:"redirect_to_https,omitempty" toml:"redirect_to_https,omitempty"`
 }
 
 // String renders an URL version of *Service.
@@ -1603,6 +1609,9 @@ func LoadWebService(setup string) (*WebService, error) {
 		if err := s.Validate(); err != nil {
 			return nil, fmt.Errorf("%s: %w", setup, err)
 		}
+	}
+	if err := validateRedirectToHTTPS(ws.Http, ws.Https); err != nil {
+		return nil, fmt.Errorf("%s: %w", setup, err)
 	}
 	// If AccessFile set is set overwrite .Access ...
 	if ws.AccessFile != "" {
@@ -1840,8 +1849,14 @@ func (w *WebService) Run() error {
 			return err
 		}
 	}
+	if err = validateRedirectToHTTPS(w.Http, w.Https); err != nil {
+		return err
+	}
 	if w.Http != nil {
 		log.Printf("Listening for %s", w.Http.String())
+		if w.Http.RedirectToHTTPS {
+			log.Printf("The http service redirects to %s", w.Https.String())
+		}
 	}
 	if w.Https != nil {
 		log.Printf("Listening for %s", w.Https.String())
@@ -1923,15 +1938,24 @@ func (w *WebService) Run() error {
 	// preflight included (wsfn/DR-0011).
 	handler = ResponseHeaderRouter(w.ResponseHeaders, handler)
 
+	// The http service sends everything to the https one when it is asked to,
+	// outside all of the above (no login is asked for over http) and inside the
+	// request log. The ACME challenge files go on through the rest.
+	chain := handler
+
 	// Add RequestLogger for request logging
-	handler = RequestLogger(handler)
+	handler = RequestLogger(chain)
+	httpHandler := handler
+	if w.Http != nil && w.Http.RedirectToHTTPS {
+		httpHandler = RequestLogger(HTTPSRedirectRouter(w.Https, chain))
+	}
 
 	// Run the configured services. The servers are kept so Shutdown can stop
 	// them gracefully.
 	var httpServer, httpsServer *http.Server
 	switch {
 	case w.Http != nil && w.Https != nil:
-		httpServer = &http.Server{Addr: w.Http.Hostname(), Handler: handler}
+		httpServer = &http.Server{Addr: w.Http.Hostname(), Handler: httpHandler}
 		if httpsServer, err = newTLSServer(w.Https, handler); err != nil {
 			return err
 		}
