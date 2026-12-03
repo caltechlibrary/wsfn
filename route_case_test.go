@@ -103,6 +103,10 @@ func TestRouteUsersPrefixesThatAreTheSameRouteAreRefused(t *testing.T) {
 	for name, routeUsers := range map[string]map[string][]string{
 		"case":  {"/cold/": {"alice"}, "/Cold/": {"bob"}},
 		"slash": {"/cold": {"alice"}, "/cold/": {"bob"}},
+		// Neither is in the folded form the check keeps, so a lookup that
+		// forgot to fold the second would miss it.
+		"neither is lower case": {"/COLD/": {"alice"}, "/Cold/": {"bob"}},
+		"slash and case":        {"/COLD": {"alice"}, "/Cold/": {"bob"}},
 	} {
 		a := usersAccess(nil, routeUsers, "alice", "bob")
 		err := a.Validate()
