@@ -1,4 +1,4 @@
-% webaccess(1) webaccess user manual | version 0.1.3 7995cb6
+% webaccess(1) webaccess user manual | version 0.1.3 0789dd0
 % R. S. Doiel
 % 2026-12-03
 
