@@ -1043,6 +1043,11 @@ that an existing site does not change when it is upgraded.
 A service that trusts X-Forwarded-Host must not be reachable except through
 webserver, as with remote_user_header, below.
 
+webtzconv(1), a time zone conversion service that comes with webserver, is a
+backend to try all of this with: it refuses any Host but its own, builds its
+links from X-Forwarded-Host, and has paths that need exact routes. Its manual
+has the configurations (webtzconv help behind_a_proxy).
+
 ## When the backend cannot answer
 
 A backend that cannot be reached is 503, one that times out is 504, and one

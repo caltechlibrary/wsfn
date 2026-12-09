@@ -44,7 +44,8 @@ if err := ws.Run(); err != nil {
 ```
 
 `ExampleWebService_Run_embedding` in `example_test.go` is this program; go test
-compiles it.
+compiles it. [webtzconv](webtzconv.md), a time zone conversion service, is a
+complete program built this way, with its tests.
 
 A mount is an `http.Handler` for a path prefix:
 

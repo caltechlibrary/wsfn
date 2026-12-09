@@ -4,6 +4,7 @@
 - Manual Pages
   - [webserver](webserver.1.md)
   - [webaccess](webaccess.1.md)
+  - [webtzconv](webtzconv.1.md), and the longer page, [webtzconv, a time zone web service](webtzconv.md)
 - webserver topics
   - Configuration
     - [Configuration file](webserver-configuration_file.1.md)
@@ -36,5 +37,10 @@
   - [Routes](webaccess-routes.1.md)
   - Users: [init](webaccess-init.1.md), [list](webaccess-list.1.md), [update](webaccess-update.1.md), [remove](webaccess-remove.1.md), [test](webaccess-test.1.md)
   - [Exit status](webaccess-exit_status.1.md)
-- [Embedding in a Go program](embedding.md)
+- webtzconv topics
+  - [API](webtzconv-api.1.md)
+  - [Content negotiation](webtzconv-content_negotiation.1.md)
+  - [Behind a proxy](webtzconv-behind_a_proxy.1.md)
+  - [Exit status](webtzconv-exit_status.1.md)
+- [Embedding in a Go program](embedding.md), and a service built with it, [webtzconv](webtzconv.md)
 - [Example TOML configuration](webservice.toml-example)

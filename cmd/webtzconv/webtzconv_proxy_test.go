@@ -186,6 +186,15 @@ func TestProxyHostBackendUnderPrefixes(t *testing.T) {
 		}
 		londonFrom(t, body)
 	}
+	// The prefix alone is the service's index page, and the Link headers it
+	// sends are relative, so they resolve under the prefix.
+	status, h, body := fetch(t, front, "/tz/", "front.example.org", jsonAccept)
+	if status != 200 || !fromBackend(h) || !strings.Contains(body, `"base_url":"http://front.example.org"`) {
+		t.Errorf("/tz/: status %d (from the service: %v), body %q", status, fromBackend(h), body)
+	}
+	if _, h, _ := fetch(t, front, "/tz/convert?"+q1, "front.example.org", nil); !strings.Contains(strings.Join(h.Values("Link"), ","), "<convert.json?") {
+		t.Errorf("the Link headers are not relative: %q", h.Values("Link"))
+	}
 	// The static file is not the service's.
 	if status, h, _ := fetch(t, front, "/index.html", "front.example.org", nil); status != 200 || fromBackend(h) {
 		t.Errorf("/index.html: status %d, from the service %v", status, fromBackend(h))
