@@ -425,6 +425,94 @@ func TestReverseProxy_PrefixRouteWithoutSlashIsNormalised(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------
+// host = "backend" with remote_user_header (wsfn/DR-0011) and a fuzz probe
+// ---------------------------------------------------------------------
+
+// TestReverseProxy_HostBackendKeepsRemoteUser checks the Rewrite based proxy
+// of a host = "backend" route still carries the login in the configured
+// header, and still removes a client's own copy (both spellings).
+func TestReverseProxy_HostBackendKeepsRemoteUser(t *testing.T) {
+	backend, seen := backendSeeing(t)
+	rps := NewReverseProxyService()
+	if err := rps.AddReverseProxyRouteOptions("/tms/", ReverseProxyOptions{URL: backend.URL + "/", Host: HostBackend}); err != nil {
+		t.Fatal(err)
+	}
+	base := runServer(t, &WebService{
+		DocRoot:          t.TempDir(),
+		Access:           aliceAccess("/tms/"),
+		ReverseProxy:     rps,
+		RemoteUserHeader: "X-Remote-User",
+	})
+	resp, body := get(t, base+"/tms/x", map[string]string{"X-Remote-User": "admin", "X_Remote_User": "admin"}, "alice", "secret")
+	if resp.StatusCode != 200 || body != "backend" {
+		t.Fatalf("expected the backend's answer, got %d %q", resp.StatusCode, body)
+	}
+	if got := seen.Get("X-Remote-User"); got != "alice" {
+		t.Errorf("X-Remote-User = %q, want alice", got)
+	}
+	if got := seen.Get("X_Remote_User"); got != "" {
+		t.Errorf("an underscore spelling reached the backend: %q", got)
+	}
+	if seen.Get("X-Forwarded-Host") == "" {
+		t.Error("a backend host route must set X-Forwarded-Host")
+	}
+}
+
+// fuzzRoutes has an exact route with suffixes that keeps its prefix, a prefix
+// route and a prefix route written without its trailing slash.
+func fuzzRoutes(t testing.TB) *ReverseProxyService {
+	t.Helper()
+	rps := NewReverseProxyService()
+	add := func(prefix string, o ReverseProxyOptions) {
+		if err := rps.AddReverseProxyRouteOptions(prefix, o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("/search", ReverseProxyOptions{URL: "http://127.0.0.1:1", Match: MatchExact, KeepPrefix: true, Suffixes: []string{".html", ".json"}})
+	add("/api/", ReverseProxyOptions{URL: "http://127.0.0.1:2"})
+	add("/files", ReverseProxyOptions{URL: "http://127.0.0.1:3"})
+	return rps
+}
+
+// FuzzReverseProxyMatch checks matchRoute against a plain statement of the
+// rules: it never panics, a path reaches a backend only when it is one of the
+// listed exact paths or sits under a prefix route, and what is stripped is a
+// prefix of the path.
+func FuzzReverseProxyMatch(f *testing.F) {
+	for _, seed := range []string{
+		"/", "/search", "/search.html", "/search.json", "/search/", "/searchx",
+		"/search.html/x", "/api/", "/api", "/api/x", "/files", "/files/", "/files/x",
+		"/filesx", "/search/../version", "/%2e%2e/", "//search", "/API/x", "",
+	} {
+		f.Add(seed)
+	}
+	rps := fuzzRoutes(f)
+	exact := map[string]bool{"/search": true, "/search.html": true, "/search.json": true}
+	f.Fuzz(func(t *testing.T, p string) {
+		target, strip := rps.matchRoute(p)
+		want := exact[p] || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/files/")
+		if (target != nil) != want {
+			t.Fatalf("%q: matched=%v, rules say %v", p, target != nil, want)
+		}
+		if target == nil {
+			if strip != "" {
+				t.Fatalf("%q: no route but strip %q", p, strip)
+			}
+			return
+		}
+		if !strings.HasPrefix(p, strip) {
+			t.Fatalf("%q: strip %q is not a prefix of the path", p, strip)
+		}
+		if exact[p] && target.Options.Match != MatchExact {
+			t.Fatalf("%q: an exact path was answered by a prefix route", p)
+		}
+		if target.Options.KeepPrefix && strip != "" {
+			t.Fatalf("%q: a keep-prefix route stripped %q", p, strip)
+		}
+	})
+}
+
+// ---------------------------------------------------------------------
 // Markdown Web pass-through (plan test 17), stub backend only
 // ---------------------------------------------------------------------
 
