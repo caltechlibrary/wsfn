@@ -1,6 +1,6 @@
 #
-# Makefile for wsfn, a Go package and two command line tools (webserver and
-# webaccess).
+# Makefile for wsfn, a Go package and three command line tools (webserver,
+# webaccess and webtzconv).
 #
 # Everyday targets:   build, test, test-browser, test-release, check, install, uninstall, clean
 # Release targets:    generate, check-release, release, dist (see "Releasing" below)
@@ -14,7 +14,7 @@ PROJECT = wsfn
 
 GIT_GROUP = caltechlibrary
 
-PROGRAMS = webserver webaccess
+PROGRAMS = webserver webaccess webtzconv
 
 # version.go is left out: it has a rule (cmt, under generate), and listing it
 # here would make every build run cmt through that rule.

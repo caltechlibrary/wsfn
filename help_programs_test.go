@@ -18,6 +18,9 @@ var helpPrograms = map[string][]string{
 		"static_website", "markdown_web", "cors", "authentication", "tls_and_certbot", "redirects", "content_types", "response_headers",
 		"reverse_proxy", "exit_status", "http_status"},
 	"webaccess": {"help", "init", "update", "remove", "list", "test", "routes", "access_control", "access_file", "passwords", "exit_status"},
+	// wsfn/DR-0022 (webtzconv, v0.1.4): the verbs help, version and license are
+	// reserved words in every tool.
+	"webtzconv": {"help", "version", "license", "api", "content_negotiation", "behind_a_proxy", "exit_status"},
 }
 
 var (
@@ -236,8 +239,8 @@ func TestEveryTopicHasACurrentDocsPage(t *testing.T) {
 			}
 		}
 	}
-	if total != 32 {
-		t.Errorf("expected 32 topics across the programs, counted %d", total)
+	if total != 39 {
+		t.Errorf("expected 39 topics across the programs, counted %d", total)
 	}
 }
 
