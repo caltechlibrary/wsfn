@@ -19,7 +19,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"net"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -142,7 +144,15 @@ func TestNegotiate(t *testing.T) {
 		{"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", typeHTML},
 		{"text/html;q=abc, application/json", typeJSON}, // a range with a bad q is ignored
 		{"text/html;q=abc", ""},
-		{"text/html ; q=0.3 , application/json ; q=0.7", typeJSON}, // spaces around the separators
+		{"*/html", ""}, // not a range: it must not become */*
+		{"*/html, application/json", typeJSON},
+		{"  ", typeMD},                               // white space only is an absent header
+		{"text/*;q=0.5, text/html;q=2", typeMD},      // q above 1: the range is ignored
+		{"text/*;q=0.5, text/markdown;q=-1", typeMD}, // a negative q: ignored, not "excluded"
+		{"application/*;q=0.9, application/json;q=0.1, text/html;q=0.5", typeHTML}, // the specific range beats the wildcard even with a lower q
+		{"application/json;q=0.1, application/*;q=0.9, text/html;q=0.5", typeHTML}, // in either order
+		{"text/html;q=0.1, text/html;q=0.9, application/json;q=0.5", typeHTML},     // the same range twice: the higher q
+		{"text/html ; q=0.3 , application/json ; q=0.7", typeJSON},                 // spaces around the separators
 	}
 	for _, tt := range tests {
 		t.Run(tt.accept, func(t *testing.T) {
@@ -193,8 +203,8 @@ func TestConvertSeveralTargetsKeepOrder(t *testing.T) {
 
 func TestConvertTimeWithOffset(t *testing.T) {
 	c := convertJSON(t, "time=2026-12-09T17:00:00Z&to=America/Los_Angeles")
-	if c.From.Time != "2026-12-09T17:00:00Z" || c.From.Offset != "+00:00" {
-		t.Errorf("from = %+v", c.From)
+	if c.From.Time != "2026-12-09T17:00:00Z" || c.From.Offset != "+00:00" || c.From.Zone != "UTC" {
+		t.Errorf("from = %+v, want the zone UTC for a Z", c.From)
 	}
 	if len(c.To) != 1 || c.To[0].Time != "2026-12-09T09:00:00-08:00" {
 		t.Errorf("to = %+v", c.To)
@@ -202,6 +212,9 @@ func TestConvertTimeWithOffset(t *testing.T) {
 	c = convertJSON(t, "time=2026-12-09T18:00:00%2B01:00&to=America/Los_Angeles") // a + in a query is %2B
 	if len(c.To) != 1 || c.To[0].Time != "2026-12-09T09:00:00-08:00" {
 		t.Errorf("an explicit +01:00: to = %+v", c.To)
+	}
+	if c.From.Zone != "" || c.From.Offset != "+01:00" || c.From.Time != "2026-12-09T18:00:00+01:00" {
+		t.Errorf("an explicit +01:00 names no zone: from = %+v", c.From)
 	}
 }
 
@@ -249,9 +262,11 @@ func TestConvertErrors(t *testing.T) {
 		{"offset and from", "time=2026-12-09T17:00:00Z&from=Europe/London&to=Asia/Tokyo", "from"},
 		{"zone name that is a path", "time=2026-12-09T09:00:00&to=../../etc/passwd", "../../etc/passwd"},
 		{"absolute zone path", "time=2026-12-09T09:00:00&to=/etc/localtime", "/etc/localtime"},
-		{"spring forward gap", "time=2026-03-08T02:30:00&from=America/Los_Angeles&to=UTC", "offset"},
-		{"fall back ambiguity", "time=2026-11-01T01:30:00&from=America/Los_Angeles&to=UTC", "offset"},
-		{"london gap", "time=2026-03-29T01:30:00&from=Europe/London&to=UTC", "offset"},
+		{"spring forward gap", "time=2026-03-08T02:30:00&from=America/Los_Angeles&to=UTC", "does not exist"},
+		{"fall back ambiguity", "time=2026-11-01T01:30:00&from=America/Los_Angeles&to=UTC", "happens twice"},
+		{"london gap", "time=2026-03-29T01:30:00&from=Europe/London&to=UTC", "does not exist"},
+		{"the server's own zone", "time=2026-12-09T09:00:00&to=Local", "Local"},
+		{"the server's own zone as from", "time=2026-12-09T09:00:00&from=Local&to=UTC", "Local"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -289,6 +304,46 @@ func TestConvertRefusesOffsetsThatAreNotWholeMinutes(t *testing.T) {
 	// A date after standard time is fine.
 	if c := convertJSON(t, "time=2026-12-09T00:00:00Z&to=Pacific/Chatham"); len(c.To) != 1 || c.To[0].Offset != "+13:45" {
 		t.Errorf("Chatham today: %+v", c.To)
+	}
+}
+
+func TestConvertTrimsTheZoneNames(t *testing.T) {
+	c := convertJSON(t, "time=2026-12-09T09:00:00&to=Asia/Tokyo,%20Europe/London%20,,")
+	if len(c.To) != 2 || c.To[0].Zone != "Asia/Tokyo" || c.To[1].Zone != "Europe/London" {
+		t.Errorf("to = %+v, want Tokyo and London with the spaces and empty names dropped", c.To)
+	}
+}
+
+func TestCodeSpan(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":    "`plain`",
+		"a`b":      "``a`b``",
+		"a``b`c":   "```a``b`c```",
+		"`x":       "`` `x ``",
+		"x`":       "`` x` ``",
+		"":         "``",
+		"<script>": "`<script>`",
+	} {
+		if got := codeSpan(in); got != want {
+			t.Errorf("codeSpan(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The Link header holds the raw query, so a query with a character that does
+// not belong in a header gets no Link headers; the answer is still sent.
+func TestLinkLeftOutForAnUnsafeQuery(t *testing.T) {
+	for _, raw := range []string{"to=UTC&x=>", "to=UTC&x=<", "to=UTC&x=\"", "to=UTC&x=\\", "to=UTC&x= y", "to=UTC&x=\x01", "to=UTC&x=\u00e9"} {
+		req := &http.Request{Method: "GET", URL: &url.URL{Path: "/convert", RawQuery: raw}, Host: self, Header: http.Header{"Accept": {typeJSON}}}
+		rr := httptest.NewRecorder()
+		newHandler(self).ServeHTTP(rr, req)
+		if rr.Code != 200 || len(rr.Header().Values("Link")) != 0 {
+			t.Errorf("query %q: status %d, Link %q; want 200 and no Link", raw, rr.Code, rr.Header().Values("Link"))
+		}
+	}
+	// And a plain query keeps its Link headers (the guard is not shut).
+	if rr := ask(t, "GET", "/convert?to=UTC", nil); len(rr.Header().Values("Link")) != 3 {
+		t.Errorf("a plain query: Link %q, want three", rr.Header().Values("Link"))
 	}
 }
 
@@ -441,6 +496,13 @@ func TestHostCheck(t *testing.T) {
 	if rr := askHost(t, "tz.example.org:8001", "localhost:8001", "/"); rr.Code != 421 {
 		t.Errorf("localhost when listening on a name: status %d, want 421", rr.Code)
 	}
+	// On port 80 a client leaves the port out of Host.
+	if rr := askHost(t, "tz.example.org:80", "tz.example.org", "/"); rr.Code != 200 {
+		t.Errorf("port 80 without the port in Host: status %d, want 200", rr.Code)
+	}
+	if rr := askHost(t, "tz.example.org:8001", "tz.example.org", "/"); rr.Code != 421 {
+		t.Errorf("another port without the port in Host: status %d, want 421", rr.Code)
+	}
 }
 
 // ---------------------------------------------------------------------
@@ -478,6 +540,9 @@ func TestIndexBaseURL(t *testing.T) {
 		{"a host with a space is ignored", map[string]string{"X-Forwarded-Host": "evil example.org"}, "http://127.0.0.1:8001"},
 		{"a host with markup is ignored", map[string]string{"X-Forwarded-Host": "\"><script>"}, "http://127.0.0.1:8001"},
 		{"a bad proto is ignored", map[string]string{"X-Forwarded-Proto": "javascript"}, "http://127.0.0.1:8001"},
+		{"proto in capitals", map[string]string{"X-Forwarded-Proto": "HTTPS"}, "https://127.0.0.1:8001"},
+		{"a port of six digits is ignored", map[string]string{"X-Forwarded-Host": "front.example.org:123456"}, "http://127.0.0.1:8001"},
+		{"a port that is not a number is ignored", map[string]string{"X-Forwarded-Host": "front.example.org:http"}, "http://127.0.0.1:8001"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -555,6 +620,10 @@ func TestUsageErrors(t *testing.T) {
 		{"a path in the URL", []string{"http://localhost:8001/tz"}},
 		{"a query in the URL", []string{"http://localhost:8001?a=b"}},
 		{"a bad port", []string{"http://localhost:99999"}},
+		{"a fragment in the URL", []string{"http://localhost:8001#top"}},
+		{"a login in the URL", []string{"http://user:secret@localhost:8001"}},
+		{"version takes no words", []string{"version", "extra"}},
+		{"license takes no words", []string{"license", "extra"}},
 		{"a port that is not a number", []string{"http://localhost:http"}},
 	}
 	for _, tt := range tests {
@@ -599,7 +668,7 @@ func TestListenAddress(t *testing.T) {
 			t.Errorf("%v: got %q %q %v, want %q %q", tt.args, host, port, err, tt.host, tt.port)
 		}
 	}
-	for _, args := range [][]string{{"https://localhost"}, {"http://a:1/x"}, {"a", "b"}, {"nonsense"}} {
+	for _, args := range [][]string{{"https://localhost"}, {"http://a:1/x"}, {"a", "b"}, {"nonsense"}, {"http://a:1#x"}, {"http://u:p@a:1"}} {
 		if _, _, err := listenAddress(args); err == nil || wsfn.ExitCode(err) != 2 {
 			t.Errorf("%v: want a usage error (exit 2), got %v", args, err)
 		}
