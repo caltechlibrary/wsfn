@@ -24,6 +24,7 @@ package wsfn
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -210,9 +211,14 @@ func TestReverseProxyRoute_BadOptions(t *testing.T) {
 		{"unknown key", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nhots = \"backend\"\n"},
 		{"bad host", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nhost = \"both\"\n"},
 		{"bad match", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"regex\"\n"},
-		{"suffixes without exact", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nsuffixes = [\".html\"]\n"},
-		{"empty suffix", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nsuffixes = [\"\"]\n"},
-		{"suffix without dot", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nsuffixes = [\"html\"]\n"},
+		// The suffix cases keep strip_prefix = false (and exact) so the rule
+		// under test, not another one, is what refuses the route.
+		{"suffixes without exact", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nstrip_prefix = false\nsuffixes = [\".html\"]\n"},
+		{"suffixes with the prefix stripped", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nsuffixes = [\".html\"]\n"},
+		{"empty suffix", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\"\"]\n"},
+		{"suffix without dot", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\"html\"]\n"},
+		{"suffix of a dot alone", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\".\"]\n"},
+		{"suffix listed twice", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\".html\", \".html\"]\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -247,6 +253,106 @@ func TestReverseProxyRoute_CollisionRules(t *testing.T) {
 	// Unchanged: overlapping prefixes still refused.
 	if _, err := proxyFromTOML(t, "[reverse_proxy]\n\"/a/\" = \""+b.URL+"\"\n\"/a/b/\" = \""+b.URL+"\"\n"); err == nil {
 		t.Error("overlapping prefixes must still collide")
+	}
+}
+
+// TestReverseProxyRoute_CollisionIsOrderIndependent adds routes through the
+// API in both orders: a config file loads its routes sorted, so only the API
+// reaches the other order.
+func TestReverseProxyRoute_CollisionIsOrderIndependent(t *testing.T) {
+	const u = "http://127.0.0.1:1"
+	exact := ReverseProxyOptions{URL: u, Match: MatchExact}
+	prefix := ReverseProxyOptions{URL: u}
+	tests := []struct {
+		name        string
+		first, next string
+		fo, no      ReverseProxyOptions
+	}{
+		{"prefix then exact on one path", "/search/", "/search", prefix, exact},
+		{"exact then prefix on one path", "/search", "/search/", exact, prefix},
+		{"inner prefix then outer", "/a/b/", "/a/", prefix, prefix},
+		{"outer prefix then inner", "/a/", "/a/b/", prefix, prefix},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rps := NewReverseProxyService()
+			if err := rps.AddReverseProxyRouteOptions(tt.first, tt.fo); err != nil {
+				t.Fatal(err)
+			}
+			if err := rps.AddReverseProxyRouteOptions(tt.next, tt.no); err == nil {
+				t.Error("want a collision")
+			}
+		})
+	}
+}
+
+// TestReverseProxyRoute_OptionsSurviveDumpAndLoad checks every option comes
+// back from what is written to a config file, and a plain route stays a
+// string. Types alone would not notice an option dropped from the dump.
+func TestReverseProxyRoute_OptionsSurviveDumpAndLoad(t *testing.T) {
+	const u = "http://127.0.0.1:1"
+	tests := []struct {
+		name string
+		in   ReverseProxyOptions
+		want map[string]interface{} // nil: written as the URL string
+	}{
+		{"plain", ReverseProxyOptions{URL: u}, nil},
+		{"host backend", ReverseProxyOptions{URL: u, Host: HostBackend}, map[string]interface{}{"url": u, "host": "backend"}},
+		{"keep prefix", ReverseProxyOptions{URL: u, KeepPrefix: true}, map[string]interface{}{"url": u, "strip_prefix": false}},
+		{"exact", ReverseProxyOptions{URL: u, Match: MatchExact}, map[string]interface{}{"url": u, "match": "exact"}},
+		{"exact with suffixes", ReverseProxyOptions{URL: u, Match: MatchExact, KeepPrefix: true, Suffixes: []string{".html", ".json"}},
+			map[string]interface{}{"url": u, "match": "exact", "strip_prefix": false, "suffixes": []string{".html", ".json"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rps := NewReverseProxyService()
+			if err := rps.AddReverseProxyRouteOptions("/x", tt.in); err != nil {
+				t.Fatal(err)
+			}
+			got := rps.routeValues()["/x"]
+			if tt.want == nil {
+				if s, ok := got.(string); !ok || s != u {
+					t.Fatalf("a plain route must be written as %q, got %#v", u, got)
+				}
+			} else {
+				m, ok := got.(map[string]interface{})
+				if !ok || len(m) != len(tt.want) {
+					t.Fatalf("written as %#v, want %#v", got, tt.want)
+				}
+				for k, v := range tt.want {
+					if fmt.Sprint(m[k]) != fmt.Sprint(v) {
+						t.Errorf("key %s = %v, want %v", k, m[k], v)
+					}
+				}
+			}
+			// What was written, read back (as the TOML and JSON decoders
+			// hand it over: lists of interface{}).
+			if m, ok := got.(map[string]interface{}); ok {
+				if s, ok := m["suffixes"].([]string); ok {
+					list := make([]interface{}, len(s))
+					for i := range s {
+						list[i] = s[i]
+					}
+					m["suffixes"] = list
+				}
+			}
+			back, err := parseRouteValue(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := NewReverseProxyService()
+			if err := again.AddReverseProxyRouteOptions("/x", back); err != nil {
+				t.Fatal(err)
+			}
+			a, b := rps.routes["/x"].Options, again.routes["/x"].Options
+			if a.Host != b.Host || a.KeepPrefix != b.KeepPrefix || a.Match != b.Match ||
+				strings.Join(a.Suffixes, ",") != strings.Join(b.Suffixes, ",") {
+				t.Errorf("round trip changed the options: %+v became %+v", a, b)
+			}
+			if b.Host != HostClient && b.Host != HostBackend {
+				t.Errorf("host was not defaulted: %q", b.Host)
+			}
+		})
 	}
 }
 
