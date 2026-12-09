@@ -73,17 +73,17 @@ CORS at all. Four gaps, in order of importance:
 
 ## GitHub
 
-- [x] issue #4 Add support for the Markdown Web (server side: text/markdown, Accept negotiation, `.well-known/toc.opml` and `bonbon.json`; see `webserver help markdown_web`). Awaiting commit and release; leave the issue open until then.
+- [ ] issue #4 Add support for the Markdown Web (server side: text/markdown, Accept negotiation, `.well-known/toc.opml` and `bonbon.json`; see `webserver help markdown_web`). Awaiting commit and release; leave the issue open until then.
       See https://github.com/scripting/BonBon/tree/main/docs 
 
       This repo documents the Markdown Web and the BonBon browser. I would like to update the web server that is part of wsfn repository to support the Markdown Web.
 
-- [ ] issue #? Plan and add support for single sign-on, example Shibboleth and other SAML based SSO systems
+- [ ] issue #5 Plan and add support for single sign-on, example Shibboleth and other SAML based SSO systems
 
 - [ ] **Server-side WASM handlers: parked 2026-12-02 (author), WASI is not ready enough.** Re-check later with the list in `agents/projects/wsfn/notes/20261202-wasm-handlers-research.md` ("Not checked, and what to look at next time"); the deciding question is whether a Go runtime serves `wasi:http` components. No design brief and no spike until then. A runtime (wazero is the lead) needs the author's approval first.
 
-- [ ] issue #? Reverse proxy: a per-route setting to send the backend's own host in the `Host` header, not the client's
+- [ ] issue #6 Reverse proxy: a per-route setting to send the backend's own host in the `Host` header, not the client's
       Found 2026-12-09 setting up cmarkfind's search service (`cmarkfind server`, listens on 127.0.0.1:8900) behind `webserver` on harvey. The proxy keeps the client's `Host` (documented, like Apache's `ProxyPreserveHost On`; `NewSingleHostReverseProxy` in `wsfn.go` does not change `req.Host`, and the comment "Update the request URL and Host" near the end of `ReverseProxyRouter` only sets `req.URL.Host`). cmarkfind answers only a `Host` of `localhost` or `127.0.0.1` with its own port, so every request through the proxy from `harvey.local:8080` is refused. Wanted: an option per route that sets `req.Host` to the target's host and port, off by default so existing sites do not change. The `[reverse_proxy]` table is prefix = URL strings today, so this needs a decision on the shape (a second table such as `[reverse_proxy_host]`, or a route that is a table with `url` and `host = "backend"`). Keep an `X-Forwarded-Host` with the client's original value when it is on, since a backend that builds absolute URLs (cmarkfind's `/opensearch.xml` does, from `Host`) needs it. Tests in `reverse_proxy_test.go`: the backend sees its own host with the option, the client's without it.
-- [ ] issue #? Reverse proxy: a route that does not strip its prefix, and routes for single paths
+- [ ] issue #7 Reverse proxy: a route that does not strip its prefix, and routes for single paths
       Found 2026-12-09, same setup. A route always strips its prefix (`"/search/"` forwards `/search/search?q=x` as `/search?q=x`) and prefixes may not overlap. cmarkfind serves `/search`, `/search.html`, `/search.json`, `/opensearch.xml` (and `/`, `/version`, `/stats`, `/sets`) and its HTML pages and discovery header link to those absolute paths, so it cannot sit under a stripped prefix; it needs those exact paths forwarded as they are while `/` stays static content. Wanted: (1) a per-route "keep the prefix" option, and (2) a way to name an exact path or a path with its suffixes (`/search`, `/search.html`, `/search.json`), since `/search/` does not match `/search`. Settle the shape together with the `Host` issue above (one route table with options is better than two more tables). Check `/search` against the `htdocs` static route when both could answer (the proxy is before the files in the chain, so the proxy should win), and that a client cannot reach the backend's other paths unless they are listed. Tests as above.
       Also to check while there: the Markdown Web negotiation on `htdocs` and a proxied `/search` that answers `text/markdown`, `text/html` and `application/json` by `Accept` and suffix; the proxy must pass `Accept` and `Link` through unchanged.
