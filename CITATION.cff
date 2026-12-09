@@ -20,6 +20,8 @@ abstract: |-
   functionality available with this package. The **webserver** is
   intended for instructional purposes only and shouldn't be used in a
   production setting.
+
+  A second example, **webtzconv**, is a time zone conversion web service. It shows how to build a service with this package, and it is a service that **webserver** can sit in front of.
 authors:
   - family-names: Doiel
     given-names: R. S.
@@ -31,8 +33,8 @@ contacts:
     given-names: 
 
 repository-code: "https://github.com/caltechlibrary/wsfn"
-version: 0.1.3
-date-released: 2026-12-03
+version: 0.1.4
+date-released: 2026-12-09
 
 license-url: "https://caltechlibrary.github.io/wsfn/LICENSE"
 keywords:

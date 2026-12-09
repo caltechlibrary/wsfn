@@ -1,6 +1,6 @@
-% webserver-tls_and_certbot(1) webserver user manual | version 0.1.3 0789dd0
+% webserver-tls_and_certbot(1) webserver user manual | version 0.1.4 1119972
 % R. S. Doiel
-% 2026-12-03
+% 2026-12-09
 
 # NAME
 

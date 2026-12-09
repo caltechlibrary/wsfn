@@ -1,11 +1,11 @@
 #!/bin/sh
-# generated with CMTools 0.1.3 0789dd0
+# generated with CMTools 0.1.4 1119972
 
 #
 # Set the package name and version to install
 #
 PACKAGE="wsfn"
-VERSION="0.1.3"
+VERSION="0.1.4"
 GIT_GROUP="caltechlibrary"
 RELEASE="https://github.com/$GIT_GROUP/$PACKAGE/releases/tag/v$VERSION"
 if [ "$PKG_VERSION" != "" ]; then
