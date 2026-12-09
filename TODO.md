@@ -86,4 +86,7 @@ CORS at all. Four gaps, in order of importance:
 - [x] issue #7 Reverse proxy: `strip_prefix = false`, and `match = "exact"` with `suffixes`. DONE 2026-12-09, same commits and DR. A prefix route without a trailing slash is now matched as if it had one (upgrade note).
 - [x] RELEASED 2026-12-09 (v0.1.4, with webtzconv): v0.1.4 for #6 and #7 (author: ship them in the release after v0.1.3): the upgrade note in `codemeta.json` (see DR-0021 Consequences), the manual's nginx and Apache table was checked against their current manuals on 2026-12-09 and is right (nginx: `Host` default `$proxy_host`, no `X-Forwarded-*`; Apache: `ProxyPreserveHost` default Off, `X-Forwarded-For`, `-Host` and `-Server` added, comma-appended to a client's copy, no `-Proto`), `./release.bash --dry-run` and `make release` from a clean tree.
 - [x] `webtzconv` (built as `cmd/webtzconv`, a released program, not `examples/`): DONE and RELEASED in v0.1.4, wsfn/DR-0022, docs/webtzconv.md; fuzzed and mutation-checked (six equivalent survivors).
-- [ ] Markdown Web negotiation through a proxied `/search`-style route against a real backend: test-only for now (author, 2026-12-09: no work project may require the author's personal services). The stub-backend test covers `Accept` and `Link` pass-through.
+- [ ] issue #? Markdown Web negotiation through a proxied `/search`-style route against a real backend: test-only for now (author, 2026-12-09: no work project may require the author's personal services). The stub-backend test covers `Accept` and `Link` pass-through.
+- [ ] issue #? IP restrictions
+      it should be possible to restrict requests to specific IP address or ranges. I would like to support this for both
+      IPv4 and IPv6.
