@@ -1,4 +1,4 @@
-% webserver-content_types(1) webserver user manual | version 0.1.4 1119972
+% webserver-content_types(1) webserver user manual | version 0.1.4 74a1e1a
 % R. S. Doiel
 % 2026-12-09
 

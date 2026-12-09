@@ -1,4 +1,4 @@
-% webtzconv-content_negotiation(1) webtzconv user manual | version 0.1.4 1119972
+% webtzconv-content_negotiation(1) webtzconv user manual | version 0.1.4 74a1e1a
 % R. S. Doiel
 % 2026-12-09
 
