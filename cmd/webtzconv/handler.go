@@ -251,9 +251,16 @@ func loadZone(name string) (*time.Location, *requestError) {
 	return nil, badRequest("unknown time zone %q: use an IANA name such as America/Los_Angeles or Europe/London", name)
 }
 
-func view(zone string, t time.Time) zoneView {
-	abbr, _ := t.Zone()
-	return zoneView{Zone: zone, Time: t.Format(time.RFC3339), Offset: t.Format("-07:00"), Abbreviation: abbr}
+// view describes t in zone. Before standard time was adopted a zone's offset
+// could have seconds (local mean time, +12:13:48 at Chatham) and RFC 3339 has
+// no way to write them: the time printed would be up to a minute off the
+// instant. That is refused rather than answered wrongly.
+func view(zone string, t time.Time) (zoneView, *requestError) {
+	abbr, off := t.Zone()
+	if off%60 != 0 {
+		return zoneView{}, badRequest("in %s the clocks were %+d seconds from UTC at that time (local mean time, before standard time), which is not a whole number of minutes: RFC 3339 cannot write it, so the service will not answer", zone, off)
+	}
+	return zoneView{Zone: zone, Time: t.Format(time.RFC3339), Offset: t.Format("-07:00"), Abbreviation: abbr}, nil
 }
 
 var localLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"}
@@ -323,14 +330,23 @@ func convert(q url.Values) (*conversionResult, *requestError) {
 			return nil, bad
 		}
 		when = now().In(loc)
-		res.From = view(name, when)
+		v, bad := view(name, when)
+		if bad != nil {
+			return nil, bad
+		}
+		res.From = v
 	default:
 		if t, err := time.Parse(time.RFC3339, input); err == nil {
 			if fromName != "" {
 				return nil, badRequest("the time %q has an offset, so from must not be given", input)
 			}
 			when = t
-			res.From = view("", t)
+			v, bad := view("the given offset", t)
+			if bad != nil {
+				return nil, bad
+			}
+			res.From = v
+			res.From.Zone = ""
 			if strings.HasSuffix(strings.ToUpper(input), "Z") {
 				res.From.Zone = "UTC"
 			}
@@ -360,14 +376,22 @@ func convert(q url.Values) (*conversionResult, *requestError) {
 			return nil, bad
 		}
 		when = t
-		res.From = view(name, t)
+		v, bad := view(name, t)
+		if bad != nil {
+			return nil, bad
+		}
+		res.From = v
 	}
 	for _, name := range toNames {
 		loc, bad := loadZone(name)
 		if bad != nil {
 			return nil, bad
 		}
-		res.To = append(res.To, view(name, when.In(loc)))
+		v, bad := view(name, when.In(loc))
+		if bad != nil {
+			return nil, bad
+		}
+		res.To = append(res.To, v)
 	}
 	return &res, nil
 }

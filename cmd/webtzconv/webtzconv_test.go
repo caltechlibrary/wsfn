@@ -267,6 +267,31 @@ func TestConvertErrors(t *testing.T) {
 	}
 }
 
+// Before standard time was adopted a zone's offset could have seconds (local
+// mean time, +12:13:48 at Chatham). RFC 3339 cannot write that: the time it
+// prints would be up to a minute off the instant, so the service refuses
+// rather than print a wrong time (found by FuzzConvert).
+func TestConvertRefusesOffsetsThatAreNotWholeMinutes(t *testing.T) {
+	for _, query := range []string{
+		"time=1800-01-01T00:00:00&from=Pacific/Chatham&to=UTC", // from
+		"time=1800-01-01T00:00:00Z&to=Pacific/Chatham",         // to
+		"time=1800-01-01T00:00:00Z&to=Asia/Kolkata,UTC",        // one of several
+	} {
+		rr := ask(t, "GET", "/convert?"+query, map[string]string{"Accept": typeJSON})
+		if rr.Code != 400 {
+			t.Errorf("%s: status %d, want 400, body %q", query, rr.Code, rr.Body.String())
+			continue
+		}
+		if m := errorOf(t, rr).Error.Message; !strings.Contains(m, "whole number of minutes") {
+			t.Errorf("%s: message %q should say the offset is not a whole number of minutes", query, m)
+		}
+	}
+	// A date after standard time is fine.
+	if c := convertJSON(t, "time=2026-12-09T00:00:00Z&to=Pacific/Chatham"); len(c.To) != 1 || c.To[0].Offset != "+13:45" {
+		t.Errorf("Chatham today: %+v", c.To)
+	}
+}
+
 // ---------------------------------------------------------------------
 // 4. representations, headers, methods, paths
 // ---------------------------------------------------------------------
