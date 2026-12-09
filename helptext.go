@@ -1001,9 +1001,88 @@ what a backend whose keys contain a slash needs.
 
 ## Rules
 
-A prefix may not be empty, should end in a slash, and may not overlap another
-(/api/ and /api/users/). A target must be an http or https URL. A route that
-cannot work is exit 78 when the configuration loads.
+A prefix may not be empty and may not overlap another (/api/ and /api/users/).
+A prefix is matched as a directory: one written without the trailing slash is
+treated as if it had one, so "/search" matches /search/x but not /searchfoo,
+and not /search itself (use an exact route for that, below). A target must be
+an http or https URL. A route that cannot work is exit 78 when the
+configuration loads.
+
+## Route options
+
+A route is a URL, as above, or a table of options. A table names the URL and
+changes what a route does; every option left out keeps its default, so a route
+that is only a URL behaves as it always has.
+
+~~~toml
+[reverse_proxy]
+"/api/" = "http://localhost:9000/"
+
+[reverse_proxy."/search"]
+url = "http://127.0.0.1:8900"
+host = "backend"
+strip_prefix = false
+match = "exact"
+suffixes = [".html", ".json"]
+~~~
+
+url
+: the service's base URL; required.
+
+host
+: "client" (the default) or "backend". See The Host header, below.
+
+strip_prefix
+: true (the default) removes the prefix before forwarding. false forwards the
+  path as the client sent it: /search/results stays /search/results.
+
+match
+: "prefix" (the default) or "exact". An exact route answers one path and not
+  the paths below it: "/search" answers /search and not /search/, /searchx or
+  /search/x. An exact route wins over a prefix route, so an exact "/search"
+  and a prefix route "/" can both be configured, and the files under / stay
+  static.
+
+suffixes
+: with match = "exact", extensions that also match: [".html", ".json"] makes
+  "/search" answer /search, /search.html and /search.json, and nothing else.
+  Each starts with a dot. They need strip_prefix = false, because stripping
+  would leave only the suffix to forward.
+
+Together the last three let a service that answers a few absolute paths
+(/search, /search.json, /opensearch.xml) sit at the root of a site beside
+static files, and keep a visitor from reaching its other paths, because only
+the listed ones are forwarded. The proxy comes before the files, so a file
+with the same name as a listed path is not served. Two exact routes may not
+answer the same path, and an exact route and a prefix route may not share one.
+A table with an unknown key, a bad value, or suffixes without match = "exact"
+is exit 78, naming the route.
+
+## The Host header
+
+By default the service receives the Host the client sent: a request for
+http://example.org/api/x reaches the service with Host: example.org. A service
+that checks its own Host, or builds absolute URLs from it, may need its own
+instead. host = "backend" sends the service's own host and port (the host of
+its url), and then webserver sets X-Forwarded-For, X-Forwarded-Host and
+X-Forwarded-Proto itself, so the service can still see the client's original
+Host in X-Forwarded-Host. A copy of those headers that the client sent is
+discarded, so a client cannot choose what the service is told.
+
+This default is not the one nginx and Apache have. They send the service's own
+host unless told otherwise; webserver sends the client's, as it always has, so
+that an existing site does not change when it is upgraded.
+
+| | webserver | nginx | Apache |
+|---|---|---|---|
+| client's Host to the service | host = "client" (default) | proxy_set_header Host $host; | ProxyPreserveHost On |
+| service's own host | host = "backend" | default, proxy_set_header Host $proxy_host; | default, ProxyPreserveHost Off |
+| X-Forwarded-Host | set by host = "backend" only | never, unless configured | always, appended to a copy the client sent |
+| X-Forwarded-For, -Proto | set by host = "backend" only | never, unless configured | X-Forwarded-For always |
+| a client's copy of those headers | discarded with host = "backend" | passed on | kept, and added to |
+
+A service that trusts X-Forwarded-Host must not be reachable except through
+webserver, as with remote_user_header, below.
 
 ## When the backend cannot answer
 

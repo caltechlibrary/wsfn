@@ -1072,6 +1072,17 @@ port = "8000"
 # Uncomment to use.
 #[reverse_proxy]
 #"/api/" = "http://localhost:9000/"
+#
+# A route can be a table of options instead of a URL: host = "backend" sends
+# the service's own Host (nginx and Apache do that by default, webserver
+# sends the client's unless told to), strip_prefix = false forwards the path
+# as it came, and match = "exact" answers one path, with optional suffixes.
+#[reverse_proxy."/search"]
+#url = "http://127.0.0.1:8900"
+#host = "backend"
+#strip_prefix = false
+#match = "exact"
+#suffixes = [".html", ".json"]
 
 #
 # Response headers: headers added to every response under a path prefix, the
