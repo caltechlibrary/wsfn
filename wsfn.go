@@ -395,6 +395,9 @@ type ReverseProxyTarget struct {
 	TargetURL *url.URL
 	// Proxy is the httputil.ReverseProxy instance for this target
 	Proxy *httputil.ReverseProxy
+	// Options are the per route settings (wsfn/DR-0021), see
+	// reverse_proxy_options.go.
+	Options ReverseProxyOptions
 }
 
 // ReverseProxyService manages a collection of reverse proxy routes.
@@ -416,64 +419,10 @@ func (rps *ReverseProxyService) HasReverseProxyRoutes() bool {
 	return len(rps.routes) > 0
 }
 
-// AddReverseProxyRoute adds a new reverse proxy route with validation
+// AddReverseProxyRoute adds a new reverse proxy route with validation. It
+// is the string form of the setting: every option has its default.
 func (rps *ReverseProxyService) AddReverseProxyRoute(prefix, targetURL string) error {
-	// Validate prefix
-	if strings.TrimSpace(prefix) == "" {
-		return fmt.Errorf("empty prefix not allowed")
-	}
-	
-	// Validate target URL
-	if strings.TrimSpace(targetURL) == "" {
-		return fmt.Errorf("empty target URL not allowed")
-	}
-	
-	parsedURL, err := url.Parse(targetURL)
-	if err != nil {
-		return fmt.Errorf("invalid URL %q: %w", targetURL, err)
-	}
-	
-	// Validate scheme - only http and https are supported
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return fmt.Errorf("unsupported scheme %q, only http and https are supported", parsedURL.Scheme)
-	}
-	
-	// Check for route collisions
-	if rps.routes == nil {
-		rps.routes = make(map[string]*ReverseProxyTarget)
-	}
-	
-	// Normalize prefix to ensure consistent comparison
-	normalizedPrefix := prefix
-	if !strings.HasSuffix(normalizedPrefix, "/") {
-		normalizedPrefix += "/"
-	}
-	
-	// Check for collisions with existing routes
-	for existingPrefix := range rps.routes {
-		normalizedExisting := existingPrefix
-		if !strings.HasSuffix(normalizedExisting, "/") {
-			normalizedExisting += "/"
-		}
-		
-		// Check if one prefix is a prefix of the other
-		if strings.HasPrefix(normalizedPrefix, normalizedExisting) || 
-		   strings.HasPrefix(normalizedExisting, normalizedPrefix) {
-			return fmt.Errorf("route %q collides with existing route %q", prefix, existingPrefix)
-		}
-	}
-	
-	// Create the reverse proxy target
-	proxy := httputil.NewSingleHostReverseProxy(parsedURL)
-	proxy.ErrorHandler = proxyError
-	target := &ReverseProxyTarget{
-		TargetURL: parsedURL,
-		Proxy:     proxy,
-	}
-	
-	// Store the route with the original prefix
-	rps.routes[prefix] = target
-	return nil
+	return rps.AddReverseProxyRouteOptions(prefix, ReverseProxyOptions{URL: targetURL})
 }
 
 // Route returns the ReverseProxyTarget for a given prefix and a boolean indicating if it exists
@@ -482,23 +431,17 @@ func (rps *ReverseProxyService) Route(prefix string) (*ReverseProxyTarget, bool)
 	return target, ok
 }
 
-// UnmarshalTOML implements toml.Unmarshaler to handle reverse_proxy sections
+// UnmarshalTOML implements toml.Unmarshaler to handle reverse_proxy sections.
+// A route is a URL string or a table of options.
 func (rps *ReverseProxyService) UnmarshalTOML(data interface{}) error {
 	if rps.routes == nil {
 		rps.routes = make(map[string]*ReverseProxyTarget)
 	}
-	
-	// data should be a map[string]interface{} with string values
-	if m, ok := data.(map[string]interface{}); ok {
-		for prefix, targetURL := range m {
-			if urlStr, ok := targetURL.(string); ok {
-				if err := rps.AddReverseProxyRoute(prefix, urlStr); err != nil {
-					return fmt.Errorf("failed to add reverse proxy route %s -> %s: %w", prefix, urlStr, err)
-				}
-			}
-		}
+	m, ok := data.(map[string]interface{})
+	if !ok {
+		return fmt.Errorf("reverse_proxy must be a table of routes")
 	}
-	return nil
+	return rps.addRoutes(m)
 }
 
 // MarshalTOML implements toml.Marshaler to output reverse_proxy as a map
@@ -506,12 +449,7 @@ func (rps *ReverseProxyService) MarshalTOML() (interface{}, error) {
 	if rps == nil || !rps.HasReverseProxyRoutes() {
 		return nil, nil
 	}
-	
-	result := make(map[string]string)
-	for prefix, target := range rps.routes {
-		result[prefix] = target.TargetURL.String()
-	}
-	return result, nil
+	return rps.routeValues(), nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler to handle reverse_proxy as a map
@@ -519,18 +457,11 @@ func (rps *ReverseProxyService) UnmarshalJSON(data []byte) error {
 	if rps.routes == nil {
 		rps.routes = make(map[string]*ReverseProxyTarget)
 	}
-	
-	var m map[string]string
+	var m map[string]interface{}
 	if err := json.Unmarshal(data, &m); err != nil {
 		return fmt.Errorf("failed to unmarshal reverse_proxy: %w", err)
 	}
-	
-	for prefix, targetURL := range m {
-		if err := rps.AddReverseProxyRoute(prefix, targetURL); err != nil {
-			return fmt.Errorf("failed to add reverse proxy route %s -> %s: %w", prefix, targetURL, err)
-		}
-	}
-	return nil
+	return rps.addRoutes(m)
 }
 
 // MarshalJSON implements json.Marshaler to output reverse_proxy as a map
@@ -538,12 +469,7 @@ func (rps *ReverseProxyService) MarshalJSON() ([]byte, error) {
 	if rps == nil || !rps.HasReverseProxyRoutes() {
 		return []byte("null"), nil
 	}
-	
-	result := make(map[string]string)
-	for prefix, target := range rps.routes {
-		result[prefix] = target.TargetURL.String()
-	}
-	return json.Marshal(result)
+	return json.Marshal(rps.routeValues())
 }
 
 // ReverseProxyRouter returns an http.Handler that proxies requests matching
@@ -555,54 +481,35 @@ func (rps *ReverseProxyService) ReverseProxyRouter(next http.Handler) http.Handl
 	}
 	
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		// Find the longest matching prefix
-		var longestPrefix string
-		var target *ReverseProxyTarget
-		
-		for prefix, t := range rps.routes {
-			if strings.HasPrefix(req.URL.Path, prefix) {
-				// Check if this is the longest matching prefix so far
-				if len(prefix) > len(longestPrefix) {
-					longestPrefix = prefix
-					target = t
-				}
+		target, strip := rps.matchRoute(req.URL.Path)
+		if target != nil {
+			// Forward the path as it is, or without the matched prefix
+			// (the default) or exact path (wsfn/DR-0021).
+			remainingPath := req.URL.Path
+			if strip != "" {
+				remainingPath = strings.TrimPrefix(req.URL.Path, strip)
 			}
-		}
-		
-		if target != nil && longestPrefix != "" {
-			// Strip the prefix from the path
-			remainingPath := strings.TrimPrefix(req.URL.Path, longestPrefix)
-			
-			// Create new URL with target + remaining path
-			targetURL := *target.TargetURL
-			newPath := path.Join(targetURL.Path, remainingPath)
-			
-			// Ensure we don't have double slashes
-			newPath = strings.ReplaceAll(newPath, "//", "/")
-			
-			// Update the target URL with the new path
-			targetURL.Path = newPath
-			
-			// Update the request URL and Host
 			req.URL.Path = remainingPath
 			// Keep the encoding the client used: RawPath is set only when
 			// the path has an encoding that differs from the default
 			// (an encoded slash, %2F, is the usual one), and the backend has
 			// to see that, not the decoded path. Overwriting it with the
 			// decoded path turned /api/one%2Ftwo into /one/two.
-			if req.URL.RawPath != "" && strings.HasPrefix(req.URL.RawPath, longestPrefix) {
-				req.URL.RawPath = strings.TrimPrefix(req.URL.RawPath, longestPrefix)
-			} else {
-				req.URL.RawPath = ""
+			if strip != "" {
+				if req.URL.RawPath != "" && strings.HasPrefix(req.URL.RawPath, strip) {
+					req.URL.RawPath = strings.TrimPrefix(req.URL.RawPath, strip)
+				} else {
+					req.URL.RawPath = ""
+				}
 			}
-			req.URL.Scheme = targetURL.Scheme
-			req.URL.Host = targetURL.Host
-			
+			req.URL.Scheme = target.TargetURL.Scheme
+			req.URL.Host = target.TargetURL.Host
+
 			// Use the proxy to serve the request
 			target.Proxy.ServeHTTP(w, req)
 			return
 		}
-		
+
 		// No matching proxy route, pass to next handler
 		next.ServeHTTP(w, req)
 	})
@@ -1668,7 +1575,7 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 		Http        *Service           `toml:"http,omitempty"`
 		Https       *Service           `toml:"https,omitempty"`
 		// For reverse proxy, we'll use a map that TOML can handle
-		ReverseProxy map[string]string `toml:"reverse_proxy,omitempty"`
+		ReverseProxy map[string]interface{} `toml:"reverse_proxy,omitempty"`
 		// The settings of wsfn/DR-0011; a field not named here is dropped.
 		RemoteUserHeader string                       `toml:"remote_user_header,omitempty"`
 		ResponseHeaders  map[string]map[string]string `toml:"response_headers,omitempty"`
@@ -1697,12 +1604,9 @@ func (ws *WebService) dumpWebServiceTOML(fName string) error {
 		RedirectStatus:   ws.RedirectStatus,
 	}
 
-	// Convert ReverseProxyService to map[string]string if it exists
+	// Convert ReverseProxyService to a map of strings and option tables if it exists
 	if ws.ReverseProxy != nil && ws.ReverseProxy.HasReverseProxyRoutes() {
-		tomlWS.ReverseProxy = make(map[string]string)
-		for prefix, target := range ws.ReverseProxy.routes {
-			tomlWS.ReverseProxy[prefix] = target.TargetURL.String()
-		}
+		tomlWS.ReverseProxy = ws.ReverseProxy.routeValues()
 	}
 	
 	buf := new(bytes.Buffer)
@@ -1727,7 +1631,7 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 		Http        *Service           `json:"http,omitempty"`
 		Https       *Service           `json:"https,omitempty"`
 		// For reverse proxy, we'll use a map that JSON can handle
-		ReverseProxy map[string]string `json:"reverse_proxy,omitempty"`
+		ReverseProxy map[string]interface{} `json:"reverse_proxy,omitempty"`
 		// The settings of wsfn/DR-0011; a field not named here is dropped.
 		RemoteUserHeader string                       `json:"remote_user_header,omitempty"`
 		ResponseHeaders  map[string]map[string]string `json:"response_headers,omitempty"`
@@ -1756,12 +1660,9 @@ func (ws *WebService) dumpWebServiceJSON(fName string) error {
 		RedirectStatus:   ws.RedirectStatus,
 	}
 
-	// Convert ReverseProxyService to map[string]string if it exists
+	// Convert ReverseProxyService to a map of strings and option tables if it exists
 	if ws.ReverseProxy != nil && ws.ReverseProxy.HasReverseProxyRoutes() {
-		jsonWS.ReverseProxy = make(map[string]string)
-		for prefix, target := range ws.ReverseProxy.routes {
-			jsonWS.ReverseProxy[prefix] = target.TargetURL.String()
-		}
+		jsonWS.ReverseProxy = ws.ReverseProxy.routeValues()
 	}
 	
 	src, err := json.MarshalIndent(jsonWS, "", "    ")

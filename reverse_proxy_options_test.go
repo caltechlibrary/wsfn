@@ -1,0 +1,473 @@
+//
+// reverse_proxy_options_test.go - Tests for per route reverse proxy options
+// (issues #6 and #7): host, strip_prefix, match and suffixes.
+//
+// Written first and run RED, see agents/projects/wsfn/plans/reverse_proxy_route_options.md
+//
+// @author R. S. Doiel, <rsdoiel@caltech.edu>
+//
+// Copyright (c) 2026, Caltech
+// All rights not granted herein are expressly reserved by Caltech
+//
+// Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+//
+// 1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+//
+// 2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+//
+// 3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+
+package wsfn
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// echoSeen is what the stub backend saw.
+type echoSeen struct {
+	Host    string
+	Path    string
+	RawPath string
+	Query   string
+	XFH     string
+	Accept  string
+}
+
+// echoBackend answers every request with what it saw, as JSON, and sets a
+// Link header so a test can check it passes through.
+func echoBackend(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen := echoSeen{
+			Host:    r.Host,
+			Path:    r.URL.Path,
+			RawPath: r.URL.EscapedPath(),
+			Query:   r.URL.RawQuery,
+			XFH:     r.Header.Get("X-Forwarded-Host"),
+			Accept:  r.Header.Get("Accept"),
+		}
+		w.Header().Set("Link", `</search.json>; rel="alternate"`)
+		w.Header().Set("X-From-Backend", "yes")
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(seen)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// proxyFromTOML loads a web service config holding body (the
+// [reverse_proxy] table) and returns its reverse proxy service.
+func proxyFromTOML(t *testing.T, body string) (*ReverseProxyService, error) {
+	t.Helper()
+	cfg := "htdocs = \".\"\n\n[http]\nhost = \"localhost\"\nport = \"8000\"\n\n" + body
+	f := createTempFile(t, cfg, "*.toml")
+	defer removeTempFile(t, f)
+	ws, err := LoadWebService(f)
+	if err != nil {
+		return nil, err
+	}
+	return ws.ReverseProxy, nil
+}
+
+func mustProxy(t *testing.T, body string) *ReverseProxyService {
+	t.Helper()
+	rps, err := proxyFromTOML(t, body)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if rps == nil {
+		t.Fatal("no reverse proxy service")
+	}
+	return rps
+}
+
+// fall is the "next" handler: it marks a request that was NOT proxied.
+var fall = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("X-Fell-Through", "yes")
+	http.NotFound(w, r)
+})
+
+// rpDo sends a request through the router and returns the recorder and what
+// the backend saw (zero value when the request fell through).
+func rpDo(t *testing.T, h http.Handler, method, target string, hdr map[string]string) (*httptest.ResponseRecorder, echoSeen) {
+	t.Helper()
+	req := httptest.NewRequest(method, target, nil)
+	// Scheme and host in target set the client's Host.
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	var seen echoSeen
+	if rr.Header().Get("X-From-Backend") == "yes" {
+		if err := json.Unmarshal(rr.Body.Bytes(), &seen); err != nil {
+			t.Fatalf("backend body %q: %v", rr.Body.String(), err)
+		}
+	}
+	return rr, seen
+}
+
+func proxied(rr *httptest.ResponseRecorder) bool {
+	return rr.Header().Get("X-From-Backend") == "yes"
+}
+
+func backendHost(t *testing.T, b *httptest.Server) string {
+	t.Helper()
+	u, err := url.Parse(b.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u.Host
+}
+
+// ---------------------------------------------------------------------
+// Config and parsing (plan tests 1-5)
+// ---------------------------------------------------------------------
+
+func TestReverseProxyRoute_StringFormStillLoads(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy]\n\"/api/\" = \""+b.URL+"\"\n")
+	rr, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/api/users?x=1", nil)
+	if !proxied(rr) || seen.Path != "/users" || seen.Query != "x=1" {
+		t.Errorf("string form changed: proxied=%v seen=%+v", proxied(rr), seen)
+	}
+}
+
+func TestReverseProxyRoute_TableFormLoadsTOML(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, `[reverse_proxy."/search"]
+url = "`+b.URL+`"
+host = "backend"
+strip_prefix = false
+match = "exact"
+suffixes = [".html", ".json"]
+`)
+	rr, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/search.json", nil)
+	if !proxied(rr) || seen.Path != "/search.json" {
+		t.Errorf("table form not applied: proxied=%v seen=%+v", proxied(rr), seen)
+	}
+}
+
+func TestReverseProxyRoute_TableFormLoadsJSON(t *testing.T) {
+	b := echoBackend(t)
+	cfg := `{"htdocs": ".", "http": {"host": "localhost", "port": "8000"},
+"reverse_proxy": {"/search": {"url": "` + b.URL + `", "host": "backend", "strip_prefix": false, "match": "exact"}}}`
+	f := createTempFile(t, cfg, "*.json")
+	defer removeTempFile(t, f)
+	ws, err := LoadWebService(f)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	rr, seen := rpDo(t, ws.ReverseProxy.ReverseProxyRouter(fall), "GET", "http://client.example.org/search", nil)
+	if !proxied(rr) || seen.Path != "/search" || seen.Host != backendHost(t, b) {
+		t.Errorf("JSON table form not applied: proxied=%v seen=%+v", proxied(rr), seen)
+	}
+}
+
+func TestReverseProxyRoute_TableFormRoundTrips(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, `[reverse_proxy]
+"/api/" = "`+b.URL+`"
+
+[reverse_proxy."/search"]
+url = "`+b.URL+`"
+host = "backend"
+strip_prefix = false
+match = "exact"
+suffixes = [".html"]
+`)
+	v, err := rps.MarshalTOML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := v.(map[string]interface{})
+	if !ok {
+		// A map[string]string cannot hold a table: that is the RED state.
+		t.Fatalf("MarshalTOML returned %T, want a map that can hold a table", v)
+	}
+	if _, isString := m["/api/"].(string); !isString {
+		t.Errorf("a plain route must still dump as a string, got %T", m["/api/"])
+	}
+	if _, isTable := m["/search"].(map[string]interface{}); !isTable {
+		t.Errorf("an option route must dump as a table, got %T", m["/search"])
+	}
+}
+
+func TestReverseProxyRoute_BadOptions(t *testing.T) {
+	b := echoBackend(t)
+	tests := []struct{ name, body string }{
+		{"missing url", "[reverse_proxy.\"/search\"]\nhost = \"backend\"\n"},
+		{"unknown key", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nhots = \"backend\"\n"},
+		{"bad host", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nhost = \"both\"\n"},
+		{"bad match", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"regex\"\n"},
+		{"suffixes without exact", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nsuffixes = [\".html\"]\n"},
+		{"empty suffix", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nsuffixes = [\"\"]\n"},
+		{"suffix without dot", "[reverse_proxy.\"/search\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\nsuffixes = [\"html\"]\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := proxyFromTOML(t, tt.body)
+			if err == nil {
+				t.Fatal("want an error, got none")
+			}
+			if !strings.Contains(err.Error(), "/search") {
+				t.Errorf("error should name the route /search: %v", err)
+			}
+		})
+	}
+}
+
+func TestReverseProxyRoute_CollisionRules(t *testing.T) {
+	b := echoBackend(t)
+	exact := func(p string) string {
+		return "[reverse_proxy.\"" + p + "\"]\nurl = \"" + b.URL + "\"\nmatch = \"exact\"\n"
+	}
+	// Coexist: an exact /search and a prefix / .
+	if _, err := proxyFromTOML(t, "[reverse_proxy]\n\"/\" = \""+b.URL+"\"\n\n"+exact("/search")); err != nil {
+		t.Errorf("exact /search and prefix / must coexist: %v", err)
+	}
+	// Collide: two exact routes on one path.
+	if _, err := proxyFromTOML(t, exact("/search")+"\n[reverse_proxy.\"/search \"]\nurl = \""+b.URL+"\"\nmatch = \"exact\"\n"); err == nil {
+		t.Error("padding must not make a second exact route on /search")
+	}
+	// Collide: an exact route and a prefix route on the same path.
+	if _, err := proxyFromTOML(t, "[reverse_proxy]\n\"/search/\" = \""+b.URL+"\"\n\n"+exact("/search")); err == nil {
+		t.Error("exact /search and prefix /search/ share a path and must collide")
+	}
+	// Unchanged: overlapping prefixes still refused.
+	if _, err := proxyFromTOML(t, "[reverse_proxy]\n\"/a/\" = \""+b.URL+"\"\n\"/a/b/\" = \""+b.URL+"\"\n"); err == nil {
+		t.Error("overlapping prefixes must still collide")
+	}
+}
+
+// ---------------------------------------------------------------------
+// #6 Host (plan tests 6-9)
+// ---------------------------------------------------------------------
+
+func TestReverseProxy_HostClientByDefault(t *testing.T) { // DEFAULT
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy]\n\"/api/\" = \""+b.URL+"\"\n")
+	rr, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org:8080/api/x", nil)
+	if !proxied(rr) || seen.Host != "client.example.org:8080" {
+		t.Errorf("default must keep the client's Host, backend saw %q", seen.Host)
+	}
+	if seen.XFH != "" {
+		t.Errorf("default must not add X-Forwarded-Host, backend saw %q", seen.XFH)
+	}
+}
+
+func TestReverseProxy_HostBackend(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/api/\"]\nurl = \""+b.URL+"\"\nhost = \"backend\"\n")
+	rr, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org:8080/api/x", nil)
+	if !proxied(rr) {
+		t.Fatal("not proxied")
+	}
+	if seen.Host != backendHost(t, b) {
+		t.Errorf("backend saw Host %q, want its own %q", seen.Host, backendHost(t, b))
+	}
+	if seen.XFH != "client.example.org:8080" {
+		t.Errorf("X-Forwarded-Host = %q, want the client's original", seen.XFH)
+	}
+	if seen.Path != "/x" {
+		t.Errorf("path = %q, want /x (prefix still stripped by default)", seen.Path)
+	}
+}
+
+func TestReverseProxy_HostBackendIgnoresSpoofedForwarded(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/api/\"]\nurl = \""+b.URL+"\"\nhost = \"backend\"\n")
+	_, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/api/x",
+		map[string]string{"X-Forwarded-Host": "evil.example.net"})
+	if seen.XFH != "client.example.org" {
+		t.Errorf("X-Forwarded-Host = %q, a client supplied value must not survive", seen.XFH)
+	}
+}
+
+func TestReverseProxy_HostClientKeepsClientSuppliedXFH(t *testing.T) { // DEFAULT
+	// A route that does not rewrite Host leaves forwarded headers as they
+	// are today (nothing changes for existing sites).
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy]\n\"/api/\" = \""+b.URL+"\"\n")
+	_, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/api/x",
+		map[string]string{"X-Forwarded-Host": "upstream-proxy.example.org"})
+	if seen.XFH != "upstream-proxy.example.org" {
+		t.Errorf("default route changed X-Forwarded-Host to %q", seen.XFH)
+	}
+}
+
+// ---------------------------------------------------------------------
+// #7 keep prefix, exact paths (plan tests 10-16, 18)
+// ---------------------------------------------------------------------
+
+func TestReverseProxy_KeepPrefix(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/search/\"]\nurl = \""+b.URL+"\"\nstrip_prefix = false\n")
+	rr, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/search/results?q=x", nil)
+	if !proxied(rr) || seen.Path != "/search/results" || seen.Query != "q=x" {
+		t.Errorf("kept prefix: proxied=%v seen=%+v", proxied(rr), seen)
+	}
+}
+
+func TestReverseProxy_StripPrefixDefaultUnchanged(t *testing.T) { // DEFAULT
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/api/\"]\nurl = \""+b.URL+"\"\nhost = \"backend\"\n")
+	_, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/api/users", nil)
+	if seen.Path != "/users" {
+		t.Errorf("path = %q, want /users", seen.Path)
+	}
+}
+
+func TestReverseProxy_ExactMatch(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/search\"]\nurl = \""+b.URL+"\"\nmatch = \"exact\"\nstrip_prefix = false\n")
+	h := rps.ReverseProxyRouter(fall)
+	rr, seen := rpDo(t, h, "GET", "http://client.example.org/search?q=x", nil)
+	if !proxied(rr) || seen.Path != "/search" || seen.Query != "q=x" {
+		t.Errorf("/search: proxied=%v seen=%+v", proxied(rr), seen)
+	}
+	for _, p := range []string{"/search/", "/searchx", "/search/x", "/Search/", "/"} {
+		rr, _ := rpDo(t, h, "GET", "http://client.example.org"+p, nil)
+		if proxied(rr) || rr.Header().Get("X-Fell-Through") != "yes" {
+			t.Errorf("%s must fall through an exact /search route", p)
+		}
+	}
+}
+
+func TestReverseProxy_ExactSuffixes(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/search\"]\nurl = \""+b.URL+"\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\".html\", \".json\"]\n")
+	h := rps.ReverseProxyRouter(fall)
+	for _, p := range []string{"/search", "/search.html", "/search.json"} {
+		rr, seen := rpDo(t, h, "GET", "http://client.example.org"+p, nil)
+		if !proxied(rr) || seen.Path != p {
+			t.Errorf("%s: proxied=%v seen=%+v", p, proxied(rr), seen)
+		}
+	}
+	for _, p := range []string{"/search.xml", "/search.html/x", "/search.htm", "/searchhtml", "/search..html"} {
+		rr, _ := rpDo(t, h, "GET", "http://client.example.org"+p, nil)
+		if proxied(rr) {
+			t.Errorf("%s must not be proxied", p)
+		}
+	}
+}
+
+func TestReverseProxy_KeptPrefixPathEncoding(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/search/\"]\nurl = \""+b.URL+"\"\nstrip_prefix = false\n")
+	_, seen := rpDo(t, rps.ReverseProxyRouter(fall), "GET", "http://client.example.org/search/one%2Ftwo", nil)
+	if seen.RawPath != "/search/one%2Ftwo" {
+		t.Errorf("backend saw %q, want the client's encoding /search/one%%2Ftwo", seen.RawPath)
+	}
+}
+
+func TestReverseProxy_OnlyListedPathsReachBackend(t *testing.T) {
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy.\"/search\"]\nurl = \""+b.URL+"\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\".html\", \".json\"]\n")
+	h := rps.ReverseProxyRouter(fall)
+	// Not vacuous: a listed path must reach the backend first.
+	if rr, _ := rpDo(t, h, "GET", "http://client.example.org/search.json", nil); !proxied(rr) {
+		t.Fatal("/search.json is listed and must reach the backend")
+	}
+	for _, p := range []string{"/version", "/stats", "/sets", "/opensearch.xml", "/search/../version"} {
+		rr, _ := rpDo(t, h, "GET", "http://client.example.org"+p, nil)
+		if proxied(rr) {
+			t.Errorf("%s was not listed and must not reach the backend", p)
+		}
+	}
+}
+
+func TestReverseProxy_ProxyBeforeStatic(t *testing.T) {
+	b := echoBackend(t)
+	root := t.TempDir()
+	for name, body := range map[string]string{"search.html": "static search page", "index.html": "static home"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rps := mustProxy(t, "[reverse_proxy.\"/search\"]\nurl = \""+b.URL+"\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\".html\"]\n")
+	h := rps.ReverseProxyRouter(http.FileServer(http.Dir(root)))
+	rr, _ := rpDo(t, h, "GET", "http://client.example.org/search.html", nil)
+	if !proxied(rr) {
+		t.Error("the proxy must answer /search.html, not the file of that name")
+	}
+	rr, _ = rpDo(t, h, "GET", "http://client.example.org/", nil)
+	if proxied(rr) || !strings.Contains(rr.Body.String(), "static home") {
+		t.Errorf("/ must stay static, got proxied=%v body=%q", proxied(rr), rr.Body.String())
+	}
+}
+
+func TestReverseProxy_PrefixRouteWithoutSlashIsNormalised(t *testing.T) {
+	// RULING 2026-12-09: "/search" as a prefix route behaves as "/search/".
+	b := echoBackend(t)
+	rps := mustProxy(t, "[reverse_proxy]\n\"/search\" = \""+b.URL+"\"\n")
+	h := rps.ReverseProxyRouter(fall)
+	rr, seen := rpDo(t, h, "GET", "http://client.example.org/search/x", nil)
+	if !proxied(rr) || seen.Path != "/x" {
+		t.Errorf("/search/x: proxied=%v seen=%+v", proxied(rr), seen)
+	}
+	for _, p := range []string{"/searchfoo", "/search.html", "/search"} {
+		rr, _ := rpDo(t, h, "GET", "http://client.example.org"+p, nil)
+		if proxied(rr) {
+			t.Errorf("%s must not match the prefix route /search", p)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------
+// Markdown Web pass-through (plan test 17), stub backend only
+// ---------------------------------------------------------------------
+
+func TestReverseProxy_PassesAcceptAndLink(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Link", `</search.json>; rel="alternate"; type="application/json"`)
+		w.Header().Set("Vary", "Accept")
+		w.Header().Set("X-Saw-Accept", r.Header.Get("Accept"))
+		switch {
+		case strings.HasSuffix(r.URL.Path, ".json") || strings.Contains(r.Header.Get("Accept"), "application/json"):
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"k":"v"}`))
+		case strings.Contains(r.Header.Get("Accept"), "text/markdown"):
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			w.Write([]byte("# hello\n"))
+		default:
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte("<h1>hello</h1>"))
+		}
+	}))
+	defer backend.Close()
+	rps := mustProxy(t, "[reverse_proxy.\"/search\"]\nurl = \""+backend.URL+"\"\nmatch = \"exact\"\nstrip_prefix = false\nsuffixes = [\".json\"]\n")
+	h := rps.ReverseProxyRouter(fall)
+	tests := []struct{ path, accept, wantType string }{
+		{"/search", "text/markdown", "text/markdown; charset=utf-8"},
+		{"/search", "text/html", "text/html; charset=utf-8"},
+		{"/search", "application/json", "application/json"},
+		{"/search.json", "", "application/json"},
+	}
+	for _, tt := range tests {
+		hdr := map[string]string{}
+		if tt.accept != "" {
+			hdr["Accept"] = tt.accept
+		}
+		rr, _ := rpDo(t, h, "GET", "http://client.example.org"+tt.path, hdr)
+		if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != tt.wantType {
+			t.Errorf("%s Accept %q: status %d type %q, want %q", tt.path, tt.accept, rr.Code, rr.Header().Get("Content-Type"), tt.wantType)
+		}
+		if !strings.Contains(rr.Header().Get("Link"), "rel=\"alternate\"") {
+			t.Errorf("%s: Link header lost: %q", tt.path, rr.Header().Get("Link"))
+		}
+		if rr.Header().Get("X-Saw-Accept") != tt.accept {
+			t.Errorf("%s: backend saw Accept %q, client sent %q", tt.path, rr.Header().Get("X-Saw-Accept"), tt.accept)
+		}
+	}
+}
